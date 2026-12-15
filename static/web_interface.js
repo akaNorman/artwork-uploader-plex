@@ -1202,8 +1202,8 @@ function processAndSortUrls(inputText, newTitle, newAuthor, newUrl) {
         titleMap[currentTitle].push(line);
       } else {
         // Standalone URL
-        if (line.includes('mediux.pro')) {
-          mediUXUrls.push(line);
+        if (line.includes('mediux.pro') || line.includes('mediux.io')) {
+          mediUXUrls.push(line.replaceAll('mediux.pro', 'mediux.io'));
         } else if (line.includes('theposterdb.com')) {
           thePosterDBUrls.push(line);
         }
@@ -2142,13 +2142,17 @@ function loadRunHistory() {
             const typeIcon = RUN_HISTORY_TYPE_ICONS[run.run_type] || "question-circle";
             const typeLabel = RUN_HISTORY_TYPE_LABELS[run.run_type] || "unknown";
             const logFileName = run.log_file
+            const escapeJsAttr = (str) => String(str ?? '')
+                .replace(/\\/g, '\\\\')
+                .replace(/'/g, "\\'")
+                .replace(/"/g, '&quot;');
 
             const cells = [
                 `<span title="${run.started_at}">${formatDateTime(run.started_at)}</span>`, // Started time
                 `<i class="bi bi-${typeIcon}" title="${typeLabel}"></i>`, // Type
                 run.html_label, // Label
                 `<i class="bi bi-${triggerIcon}" title="${triggerLabel}"></i>`, // Trigger
-                `<i class="bi bi-${outcome.icon} cursor-pointer inline-run-btn" style="cursor: pointer;" title="${outcome.text}" onclick="showLogsforRun('${logFileName}', '${run.label}')"></i>`, // Outcome
+                `<i class="bi bi-${outcome.icon} cursor-pointer inline-run-btn" style="cursor: pointer;" title="${outcome.text}" onclick="showLogsforRun('${escapeJsAttr(logFileName)}', '${escapeJsAttr(run.label)}')"></i>`, // Outcome
                 `<span class="text-monospace">${run.assets_processed}</span>`, // Processed assets
                 `<span class="text-monospace">${run.success_count}</span>`, // Updated assets
                 `<span class="text-monospace">${run.cached_count}</span>`, // Cached assets
@@ -2434,7 +2438,7 @@ function filterLogContent(logContent, logFilterToggles=null) {
     if (!logContent) return;
 
     function isValidLine(line) {
-        const assetRegex = /\b(Poster|Season|Show|Square|Error|Background)\b/i;
+        const assetRegex = /\b(Poster|Season|Specials|Movie|Show|Square|Error|Background|not processed)\b/i;
         return assetRegex.test(line);
     }
 

@@ -5,15 +5,23 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Optional, Tuple, Union, List
 from utils.notifications import debug_me, update_log, log_to_file
-from utils.utils import elapsed_time, title_cleaner
+from utils.utils import elapsed_time, title_cleaner, _plural
 from services.run_history import RunHistory
 from core.enums import FileType, MediaType, RunType, RunTrigger, RunOutcome
 from core.constants import DEFAULT_KOMETA_DEBOUNCE, DEFAULT_KOMETA_CONTAINER_NAME, DOCKER_KOMETA_CONFIG_PATH
 
 def match_key(library_map: Dict, title: str, season: int=None, episode: int=None) -> int:
-    matching_keys = [key for key in library_map if library_map[key]["title"] == title]
+    matching_keys = [
+        key for key in library_map
+        if title == library_map[key]["title"]
+        or title == library_map[key].get("alt_title")
+    ]
     if not matching_keys:
-        matching_keys = [key for key in library_map if library_map[key].get("alt_title", None) == title]
+        matching_keys = [
+            key for key in library_map
+            if title in (library_map[key].get("title") or "")
+            or title in (library_map[key].get("alt_title") or "")
+        ]
     if season is not None and episode is not None:
         ratingKey = next((key for key in matching_keys if any(asset["season"] == season and asset["episode"] == episode for asset in library_map[key]["updated_assets"])), None)
     elif season is not None:
@@ -198,7 +206,7 @@ class KometaRunner:
         with self._lock:
             total_assets = 0
             for library, items in asset_map.items():
-                debug_me(f"Processing {len(items)} items from library {library}")
+                debug_me(f"Processing {len(items)} item{_plural(len(items))} from library {library}")
                 debug_me(items)
                 total_assets += sum(len(data["updated_assets"]) for data in items.values())
                 if library not in self._pending_map:
@@ -206,16 +214,18 @@ class KometaRunner:
                 self._pending_map[library].update(items)
 
             num_libs = len(self._pending_map)
-            debug_me(f"Enqueued {total_assets} assets across {num_libs} libraries ")
-            update_log(self._instance, f"📥 Enqueued {total_assets} asset{'' if total_assets == 1 else 's'} across {num_libs} librar{'y' if num_libs == 1 else 'ies'} for targeted Kometa updates")
+            libs = list(self._pending_map.keys())
+            note = f" across {num_libs} libraries [{', '.join(libs)}]" if num_libs > 1 else f" in {libs[0]}" if num_libs == 1 else ''
+            debug_me(f"Enqueued {total_assets} assets{note}")
+            update_log(self._instance, f"📥 Enqueued {total_assets} asset{_plural(total_assets)}{note} for targeted Kometa updates")
 
             # Reset debounce timer
             if self._timer:
                 debug_me("Timer is active, canceling")
                 self._timer.cancel()
 
-            debug_me(f"Initiating debounce timer of {self.debounce_seconds} seconds")
-            update_log(self._instance, f"⏳ Kometa run due in {int(self.debounce_seconds)} seconds")
+            debug_me(f"Initiating debounce timer of {self.debounce_seconds} second{_plural(self.debounce_seconds)}")
+            update_log(self._instance, f"⏳ Kometa run due in {int(self.debounce_seconds)} second{_plural(self.debounce_seconds)}")
             self._timer = threading.Timer(self.debounce_seconds, self._process_queue)
             self._timer.start()
 
@@ -223,7 +233,7 @@ class KometaRunner:
         """
         Triggered when debounce timer elapses. Extracts queue state, builds YAML, and executes.
         """
-        debug_me(f"Processing queue! {self._pending_map}")
+        debug_me(f"Processing queue!")
         with self._lock:
             if not self._pending_map:
                 return
@@ -353,11 +363,17 @@ class KometaRunner:
 
     def _run_kometa_process(self, config_path, batch_map: Dict[str, Dict[int, str]]):
         """
-        Executes Kometa via Docker Exec or Native Python subprocess.
+        Executes Kometa via Docker Exec
         """
         args_operations = ""
         args_overlays = ""
-        overlay_assets = [FileType.MOVIE_POSTER.value, FileType.SHOW_COVER.value, FileType.POSTER.value, FileType.TITLE_CARD, FileType.SEASON_COVER]
+        overlay_assets = [
+            FileType.MOVIE_POSTER.value,
+            FileType.SHOW_COVER.value,
+            FileType.POSTER.value,
+            FileType.TITLE_CARD.value,
+            FileType.SEASON_COVER.value
+        ]
         items_operations = set()
         libs_operations = set()
         titles_operations = set()
@@ -400,12 +416,13 @@ class KometaRunner:
             started_at = datetime.now(timezone.utc).isoformat()
             run_label = "kometa_operations"
             log_to_file(run_label)
-
-            update_log(self._instance, f"⚙️ Starting Kometa operations run for {len(titles_operations)} media item{'s' if len(titles_operations) > 1 else ''} in {len(libs_operations)} librar{'ies' if len(libs_operations) > 1 else 'y'} [{', '.join(libs_operations)}]")
+            note = f" across {len(libs_operations)} libraries [{', '.join(libs_operations)}]" if len(libs_operations) > 1 else f" in {list(libs_operations)[0]}"
+            update_log(self._instance, f"⚙️ Starting Kometa operations run for {len(titles_operations)} media item{_plural(len(titles_operations))}{note}")
             refreshed_assets = 0
             
             cmd = [
                 "docker","exec",
+                "-e", "PYTHONUNBUFFERED=1",
                 "-e", f"KOMETA_CONFIG=config/{config_filename}",
                 "-e", f"KOMETA_OPERATIONS_ONLY=true",
                 "-e", f"KOMETA_OVERLAYS_ONLY=false",
@@ -415,8 +432,7 @@ class KometaRunner:
                 "-e", f"KOMETA_RUN_LIBRARIES={args_libs_ops}",
                 "-e", f"KOMETA_MODE=items({args_operations})",
                 self.container_name,
-                "python",
-                "kometa.py"
+                "python", "-u", "kometa.py"
             ]
 
             debug_me(f"Launching command: [{' '.join(cmd)}]")
@@ -432,99 +448,136 @@ class KometaRunner:
                     bufsize=1
                 )
 
-                # Stream output logs
-                current_library = ""
-                error_detail = None
+                idle_timeout = 60
+                timed_out = threading.Event()
+                watchdog = None
 
-                for line in process.stdout:
-                    stripped = line.strip()
-                    debug_me(stripped)
-                    error_detail = parse_error_line(stripped, self.container_name) or error_detail
+                def _reset_watchdog():
+                    nonlocal watchdog
+                    if watchdog is not None:
+                        watchdog.cancel()
+                    watchdog = threading.Timer(idle_timeout, _kill_on_timeout)
+                    watchdog.daemon = True
+                    watchdog.start()
 
-                    matched_library = match_library_name(line.strip()[1:-2])
-                    if matched_library and matched_library in libs_operations:
-                        current_library = matched_library
-                        this_library = batch_map[current_library]
+                def _kill_on_timeout():
+                    timed_out.set()
+                    debug_me(f"No output from Kometa for {idle_timeout}s, terminating hung process")
+                    try:
+                        process.kill()
+                    except OSError:
+                        pass
 
-                    match = parse_operations_log(line.strip())
-                    if match:
-                        title = match["title"]
-                        season = match.get("season", None)
-                        episode = match.get("episode", None)
+                _reset_watchdog()
 
-                        ratingKey = match_key(
-                            library_map=this_library,
-                            title=title,
-                            season=season,
-                            episode=episode
-                        )
+                try:
+                    # Stream output logs
+                    current_library = ""
+                    error_detail = None
 
-                        if not ratingKey:
-                            debug_me("Unable to match asset, skipping")
-                            continue
+                    for line in process.stdout:
+                        _reset_watchdog()
+                        stripped = line.strip()
+                        debug_me(stripped)
+                        error_detail = parse_error_line(stripped, self.container_name) or error_detail
 
-                        season_label = f" • Season {season:02}" if season is not None and season != 0 else f" • Specials" if season is not None else ""
-                        episode_label = f" • Episode {episode:02}" if episode else ""
+                        matched_library = match_library_name(line.strip()[1:-2])
+                        if matched_library and matched_library in libs_operations:
+                            current_library = matched_library
+                            this_library = batch_map[current_library]
 
-                        this_item = this_library[ratingKey]
-                        updated_assets = this_item["updated_assets"]
+                        match = parse_operations_log(line.strip())
+                        if match:
+                            title = match["title"]
+                            season = match.get("season", None)
+                            episode = match.get("episode", None)
 
-                        media_type = this_item["media_type"]
+                            ratingKey = match_key(
+                                library_map=this_library,
+                                title=title,
+                                season=season,
+                                episode=episode
+                            )
 
-                        matched_type = match["asset_type"]
-                        if matched_type == "poster":
-                            if media_type == MediaType.MOVIE.value:
-                                file_type = FileType.MOVIE_POSTER.value
-                                asset_type = "Movie poster"
-                            elif media_type == MediaType.TV_SHOW.value:
-                                file_type = FileType.SHOW_COVER.value
-                                asset_type = "Show cover"
-                            elif media_type == MediaType.COLLECTION.value:
-                                file_type = FileType.COLLECTION_POSTER.value
-                                asset_type = "Collection poster"
-                        elif matched_type == "background":
-                            file_type = FileType.BACKGROUND.value
-                            asset_type = f"{media_type} background"
-                        elif matched_type == "square_art":
-                            file_type = FileType.SQUARE_ART.value
-                            asset_type = f"{media_type} square art"
-                        elif matched_type == "season_cover":
-                            file_type = FileType.SEASON_COVER.value
-                            asset_type = "Season cover"
-                        elif matched_type == "title_card":
-                            file_type = FileType.TITLE_CARD.value
-                            asset_type = "Title card"
+                            if not ratingKey:
+                                debug_me("Unable to match ratingKey, skipping")
+                                continue
 
-                        updated_asset = match_asset(
-                            asset_list=updated_assets,
-                            file_type=file_type,
-                            season=season,
-                            episode=episode
-                        )
+                            season_label = f" • Season {season:02}" if season is not None and season != 0 else f" • Specials" if season is not None else ""
+                            episode_label = f" • Episode {episode:02}" if episode else ""
 
-                        if not updated_asset:
-                            debug_me("Unable to match asset, skipping")
-                            continue
+                            this_item = this_library[ratingKey]
+                            updated_assets = this_item["updated_assets"]
 
-                        author = updated_asset["author"]
+                            media_type = this_item["media_type"]
 
-                        title = this_item.get("alt_title", this_item["title"])
-                        year = this_item["year"]
-                        desc = f"{title}{f' ({year})' if year is not None else ''} • {author}{season_label}{episode_label}"
-                        
-                        if updated_asset.get("status", None) == "new":
-                            text = f"✅ {desc} | {asset_type} set by Kometa in {current_library}"
-                        else:
-                            text = f"♻️ {desc} | {asset_type} refreshed by Kometa in {current_library}"
-                        update_log(self._instance, text)
-                        refreshed_assets += 1
-                        
-                process.wait()
-                if process.returncode == 0:
+                            matched_type = match["asset_type"]
+                            if matched_type == "poster":
+                                if media_type == MediaType.MOVIE.value:
+                                    file_type = FileType.MOVIE_POSTER.value
+                                    asset_type = "Movie poster"
+                                elif media_type == MediaType.TV_SHOW.value:
+                                    file_type = FileType.SHOW_COVER.value
+                                    asset_type = "Show cover"
+                                elif media_type == MediaType.COLLECTION.value:
+                                    file_type = FileType.COLLECTION_POSTER.value
+                                    asset_type = "Collection poster"
+                            elif matched_type == "background":
+                                file_type = FileType.BACKGROUND.value
+                                asset_type = f"{media_type} background"
+                            elif matched_type == "square_art":
+                                file_type = FileType.SQUARE_ART.value
+                                asset_type = f"{media_type} square art"
+                            elif matched_type == "season_cover":
+                                file_type = FileType.SEASON_COVER.value
+                                asset_type = "Season cover"
+                            elif matched_type == "title_card":
+                                file_type = FileType.TITLE_CARD.value
+                                asset_type = "Title card"
+
+                            updated_asset = match_asset(
+                                asset_list=updated_assets,
+                                file_type=file_type,
+                                season=season,
+                                episode=episode
+                            )
+
+                            if not updated_asset:
+                                debug_me("Unable to match asset, skipping")
+                                continue
+
+                            author = updated_asset["author"]
+                            author_label = f" • {author}" if author is not None else ""
+                            title = this_item.get("alt_title", this_item["title"])
+                            year = this_item["year"]
+                            desc = f"{title}{f' ({year})' if year is not None else ''}{author_label}{season_label}{episode_label}"
+                            
+                            if updated_asset.get("status", None) == "new":
+                                text = f"✅ {desc} | {asset_type} set by Kometa in {current_library}"
+                            else:
+                                text = f"♻️ {desc} | {asset_type} refreshed by Kometa in {current_library}"
+                            update_log(self._instance, text)
+                            refreshed_assets += 1
+                            
+                    process.wait(timeout=30)
+
+                finally:
+                    watchdog.cancel()
+                    if process.stdout:
+                        process.stdout.close()
+                    if process.poll() is None:
+                        process.kill()
+                        process.wait()
+
+                if timed_out.is_set():
+                    update_log(self._instance, f"❌️ No response from Kometa in {idle_timeout} seconds, operations run aborted")
+                    run_outcome = RunOutcome.FAILED.value
+
+                elif process.returncode == 0:
                     end_time = time.time()
                     process_time = elapsed_time(end_time - start_time)
-                    debug_me(f"Targeted Kometa operations run completed successfully. {refreshed_assets} asset(s) refreshed in Plex in {process_time}.")
-                    update_log(self._instance, f"✔️ Targeted Kometa operations run completed successfully. {refreshed_assets} asset{'s' if refreshed_assets > 1 else ''} refreshed in Plex in {process_time}.")
+                    debug_me(f"Targeted Kometa operations run completed successfully. {refreshed_assets} asset{_plural(refreshed_assets)} refreshed in Plex in {process_time}.")
+                    update_log(self._instance, f"✔️ Targeted Kometa operations run completed successfully. {refreshed_assets} asset{_plural(refreshed_assets)} refreshed in Plex in {process_time}.")
                     run_outcome = RunOutcome.SUCCESS.value
                     
                 else:
@@ -543,12 +596,11 @@ class KometaRunner:
                 update_log(self._instance, f"❌️ Unexpected error running Kometa container: {e}")
                 run_outcome = RunOutcome.FAILED.value
 
-            ended_at = datetime.now(timezone.utc).isoformat()
             RunHistory().add_run(
                 run_type=RunType.KOMETA.value,
                 label=run_label,
                 started_at=started_at,
-                ended_at=ended_at,
+                ended_at=datetime.now(timezone.utc).isoformat(),
                 trigger=RunTrigger.AUTO.value,
                 outcome=run_outcome,
                 assets_processed=refreshed_assets,
@@ -564,13 +616,15 @@ class KometaRunner:
             run_label = "kometa_overlays"
             log_to_file(run_label)
 
-            update_log(self._instance, f"⚙️ Starting Kometa overlays run for {len(titles_overlays)} media item{'s' if len(titles_overlays) > 1 else ''} in {len(libs_overlays)} librar{'ies' if len(libs_overlays) > 1 else 'y'} [{', '.join(libs_overlays)}]")
+            note = f" across {len(libs_overlays)} libraries [{', '.join(libs_overlays)}]" if len(libs_overlays) > 1 else f" in {list(libs_overlays)[0]}"
+            update_log(self._instance, f"⚙️ Starting Kometa overlays run for {len(titles_overlays)} media item{_plural(len(titles_overlays))}{note}")
 
             refreshed_assets = 0
             overlays_applied = 0
 
             cmd = [
                 "docker","exec",
+                "-e", "PYTHONUNBUFFERED=1",
                 "-e", f"KOMETA_CONFIG=config/{config_filename}",
                 "-e", f"KOMETA_OVERLAYS_ONLY=true",
                 "-e", f"KOMETA_OPERATIONS_ONLY=false",
@@ -580,8 +634,7 @@ class KometaRunner:
                 "-e", f"KOMETA_RUN_LIBRARIES={args_libs_ovs}",
                 "-e", f"KOMETA_MODE=items({args_overlays})",
                 self.container_name,
-                "python",
-                "kometa.py"
+                "python", "-u", "kometa.py"
             ]
 
             debug_me(f"Launching command: [{' '.join(cmd)}]")
@@ -597,102 +650,139 @@ class KometaRunner:
                     bufsize=1
                 )
 
-                # Stream output logs
-                capture_next_line = False
-                current_library = ""
-                error_detail = None
+                idle_timeout = 60
+                timed_out = threading.Event()
+                watchdog = None
 
-                for line in process.stdout:
-                    stripped = line.strip()
-                    debug_me(stripped)
-                    error_detail = parse_error_line(stripped, self.container_name) or error_detail
-                    
-                    matched_library = match_library_name(line.strip())
-                    if matched_library and matched_library in libs_overlays:
-                        current_library = matched_library
-                        this_library = batch_map[current_library]
+                def _reset_watchdog():
+                    nonlocal watchdog
+                    if watchdog is not None:
+                        watchdog.cancel()
+                    watchdog = threading.Timer(idle_timeout, _kill_on_timeout)
+                    watchdog.daemon = True
+                    watchdog.start()
 
-                    matched_title = next((title for title in titles_overlays if title in line), None)
-                    if matched_title:
-                        season, episode = parse_overlays_log(line.strip(), matched_title)
+                def _kill_on_timeout():
+                    timed_out.set()
+                    debug_me(f"No output from Kometa for {idle_timeout} seconds, terminating hung process")
+                    try:
+                        process.kill()
+                    except OSError:
+                        pass
 
-                        season_label = f" • Season {season:02}" if season is not None and season != 0 else f" • Specials" if season is not None else ""
-                        episode_label = f" • Episode {episode:02}" if episode else ""
+                _reset_watchdog()
 
-                        capture_next_line = True
-                        captured_title = matched_title
-                        continue
+                try:
+                    # Stream output logs
+                    capture_next_line = False
+                    current_library = ""
+                    error_detail = None
 
-                    if capture_next_line:
-                        capture_next_line = False
-                        if "Overlays Applied" not in line:
-                            continue
-
-                        ratingKey = match_key(
-                            library_map=this_library,
-                            title=captured_title,
-                            season=season,
-                            episode=episode
-                        )
-                        if not ratingKey:
-                            debug_me("Unable identify ratingKey for asset, skipping")
-                            continue
-
-                        this_item = this_library[ratingKey]
-                        title = this_item.get("alt_title", this_item["title"])
-                        year = this_item["year"]
-                        media_type = this_item["media_type"]
-                        media_to_file_map = {
-                            MediaType.MOVIE.value: {
-                                "file_type": FileType.MOVIE_POSTER.value,
-                                "label": "Movie poster"
-                            },
-                            MediaType.TV_SHOW.value: {
-                                "file_type": FileType.SHOW_COVER.value,
-                                "label": "Show cover"
-                            }
-                        }
-
-                        if season and episode:
-                            file_type = FileType.TITLE_CARD.value
-                            asset_type = "Title card"
-                        elif season:
-                            file_type = FileType.SEASON_COVER.value
-                            asset_type = "Season cover"
-                        else:
-                            file_type = media_to_file_map[media_type]["file_type"]
-                            asset_type = media_to_file_map[media_type]["label"]
-
-                        updated_assets = this_item["updated_assets"]
-                        updated_asset = match_asset(
-                            asset_list=updated_assets,
-                            file_type=file_type,
-                            season=season,
-                            episode=episode
-                        )
-                        if not updated_asset:
-                            debug_me("Unable to match asset, skipping")
-                            continue
-
-                        author = updated_asset["author"]
-
-                        desc = f"{title}{f' ({year})' if year else ''}{f' • {author}' if author else ''}{season_label}{episode_label}"
+                    for line in process.stdout:
+                        _reset_watchdog()
+                        stripped = line.strip()
+                        debug_me(stripped)
+                        error_detail = parse_error_line(stripped, self.container_name) or error_detail
                         
-                        applied_overlays = parse_applied_overlays(line)
+                        matched_library = match_library_name(line.strip())
+                        if matched_library and matched_library in libs_overlays:
+                            current_library = matched_library
+                            this_library = batch_map[current_library]
 
-                        if updated_asset.get("status", None) == "new":
-                            update_log(self._instance, f"✅ {desc} | {asset_type} set and [{", ".join(applied_overlays)}] overlay{'s' if len(applied_overlays) > 1 else ''} applied in {current_library}")
-                        else:
-                            update_log(self._instance, f"♻️ {desc} | {asset_type} refreshed and [{", ".join(applied_overlays)}] overlay{'s' if len(applied_overlays) > 1 else ''} applied in {current_library}")
-                        refreshed_assets += 1
-                        overlays_applied += len(applied_overlays)
+                        matched_title = next((title for title in titles_overlays if title in line), None)
+                        if matched_title:
+                            season, episode = parse_overlays_log(line.strip(), matched_title)
 
-                process.wait()
-                if process.returncode == 0:
+                            season_label = f" • Season {season:02}" if season is not None and season != 0 else f" • Specials" if season is not None else ""
+                            episode_label = f" • Episode {episode:02}" if episode else ""
+
+                            capture_next_line = True
+                            captured_title = matched_title
+                            continue
+
+                        if capture_next_line:
+                            capture_next_line = False
+                            if "Overlays Applied" not in line:
+                                continue
+
+                            ratingKey = match_key(
+                                library_map=this_library,
+                                title=captured_title,
+                                season=season,
+                                episode=episode
+                            )
+                            if not ratingKey:
+                                debug_me("Unable to match ratingKey, skipping")
+                                continue
+
+                            this_item = this_library[ratingKey]
+                            media_type = this_item["media_type"]
+                            media_to_file_map = {
+                                MediaType.MOVIE.value: {
+                                    "file_type": FileType.MOVIE_POSTER.value,
+                                    "label": "Movie poster"
+                                },
+                                MediaType.TV_SHOW.value: {
+                                    "file_type": FileType.SHOW_COVER.value,
+                                    "label": "Show cover"
+                                }
+                            }
+
+                            if season and episode:
+                                file_type = FileType.TITLE_CARD.value
+                                asset_type = "Title card"
+                            elif season:
+                                file_type = FileType.SEASON_COVER.value
+                                asset_type = "Season cover"
+                            else:
+                                file_type = media_to_file_map[media_type]["file_type"]
+                                asset_type = media_to_file_map[media_type]["label"]
+
+                            updated_assets = this_item["updated_assets"]
+                            updated_asset = match_asset(
+                                asset_list=updated_assets,
+                                file_type=file_type,
+                                season=season,
+                                episode=episode
+                            )
+                            if not updated_asset:
+                                debug_me("Unable to match asset, skipping")
+                                continue
+
+                            author = updated_asset["author"]
+                            author_label = f" • {author}" if author is not None else ""
+                            title = this_item.get("alt_title", this_item["title"])
+                            year = this_item["year"]
+                            desc = f"{title}{f' ({year})' if year is not None else ''}{author_label}{season_label}{episode_label}"
+
+                            applied_overlays = parse_applied_overlays(line)
+
+                            if updated_asset.get("status", None) == "new":
+                                update_log(self._instance, f"✅ {desc} | {asset_type} set and [{", ".join(applied_overlays)}] overlay{_plural(len(applied_overlays))} applied in {current_library}")
+                            else:
+                                update_log(self._instance, f"♻️ {desc} | {asset_type} refreshed and [{", ".join(applied_overlays)}] overlay{_plural(len(applied_overlays))} applied in {current_library}")
+                            refreshed_assets += 1
+                            overlays_applied += len(applied_overlays)
+
+                    process.wait(timeout=30)
+
+                finally:
+                    watchdog.cancel()
+                    if process.stdout:
+                        process.stdout.close()
+                    if process.poll() is None:
+                        process.kill()
+                        process.wait()
+
+                if timed_out.is_set():
+                    update_log(self._instance, f"❌️ No response from Kometa in {idle_timeout} seconds, overlays run aborted")
+                    run_outcome = RunOutcome.FAILED.value
+
+                elif process.returncode == 0:
                     end_time = time.time()
                     process_time=elapsed_time(end_time - start_time)
-                    debug_me(f"Targeted Kometa overlays run completed successfully. {refreshed_assets} assets refreshed and {overlays_applied} overlays applied in {process_time}.")
-                    update_log(self._instance, f"✔️ Targeted Kometa overlays run completed successfully. {refreshed_assets} asset{'s' if refreshed_assets > 1 else ''} refreshed and {overlays_applied} overlay{'s' if overlays_applied > 1 else ''} applied in {process_time}.")
+                    debug_me(f"Targeted Kometa overlays run completed successfully. {refreshed_assets} asset{_plural(refreshed_assets)} refreshed and {overlays_applied} overlay{_plural(overlays_applied)} applied in {process_time}.")
+                    update_log(self._instance, f"✔️ Targeted Kometa overlays run completed successfully. {refreshed_assets} asset{_plural(refreshed_assets)} refreshed and {overlays_applied} overlay{_plural(overlays_applied)} applied in {process_time}.")
                     run_outcome = RunOutcome.SUCCESS.value
                 else:
                     reason = error_detail or f"Return code {process.returncode}"
@@ -710,12 +800,11 @@ class KometaRunner:
                 update_log(self._instance, f"❌️ Unexpected error running Kometa container: {e}")
                 run_outcome = RunOutcome.FAILED.value
 
-            ended_at = datetime.now(timezone.utc).isoformat()
             RunHistory().add_run(
                 run_type=RunType.KOMETA.value,
                 label=run_label,
                 started_at=started_at,
-                ended_at=ended_at,
+                ended_at=datetime.now(timezone.utc).isoformat(),
                 trigger=RunTrigger.AUTO.value,
                 outcome=run_outcome,
                 assets_processed=refreshed_assets,

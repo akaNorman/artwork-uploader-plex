@@ -8,12 +8,11 @@ from plexapi.library import MovieSection, ShowSection
 from plexapi.video import Movie, Show
 from plexapi.collection import Collection
 from core.exceptions import PlexConnectorException, LibraryNotFound
-from models.artwork_types import AnyArtwork
 from models.options import Options
 from utils.notifications import debug_me
 from utils.utils import get_path_parts
 from core.config import Config
-from plex.library_index import PlexLibraryIndex, normalize_title
+from plex.library_index import PlexLibraryIndex
 
 class PlexConnector:
 
@@ -214,16 +213,21 @@ class PlexConnector:
         return None, None
 
     # Find a specific movie or TV show in the given library
-    def find_in_library(self, media_type: Literal[MediaType.MOVIE, MediaType.TV_SHOW], artwork: AnyArtwork) -> Tuple[Optional[List[Union[Movie, Show]]], Optional[List[str]]]:
+    def find_in_library(
+            self,
+            media_type: Literal[MediaType.MOVIE, MediaType.TV_SHOW],
+            item_key: Tuple,
+            media_info: Optional[Tuple[Optional[str], Tuple[str, ...]]]=None
+        ) -> Tuple[Optional[List[Union[Movie, Show]]], Optional[List[str]]]:
         """
         Finds a specific movie or TV show in the appropriate library based on the provided artwork information.
 
         Args:
-            item_type: The type of item to search for ("movie" or "tv").
-            artwork: The artwork information containing title and year.
-                An optional 'media_folder' names the folder the imported file is in, and an optional
-                'media_file' gives the file's path inside it. Together they limit the match to the
-                items holding that file, or with only the folder, to the items with a file in it.
+            media_type: The type of item to search for ("movie" or "tv").
+            item_key: The key containing the metadata for the item to search for
+            media_info: Optional Tuple containing media_folder and media_file metadata from a Radarr webhook
+                that name the folder the imported file is in and the file's path inside it. Together they limit 
+                the match to the items holding that file, or with only the folder, to the items with a file in it.
 
         Returns:
             A tuple containing:
@@ -235,14 +239,15 @@ class PlexConnector:
 
         items = []
         lib_names = []
+        title, year, tmdb_id, _, _ = item_key
 
         libraries = self.tv_libraries if media_type == MediaType.TV_SHOW else self.movie_libraries
         for library in libraries:
             library_item = None
             try:
-                library_item = library.getGuid(f"tmdb://{artwork.get('tmdb_id')}")
+                library_item = library.getGuid(f"tmdb://{tmdb_id}")
                 library_name = library.title
-                debug_me(f"Found '{artwork.get('title')} ({artwork.get('year')})' with TMDb ID '{artwork.get('tmdb_id')}' as '{library_item.title} ({library_item.year})' in '{library_name}'")
+                debug_me(f"Found '{title} ({year})' with TMDb ID '{tmdb_id}' as '{library_item.title} ({library_item.year})' in '{library_name}'")
 
                 matches = []
                 if library_item:
@@ -250,22 +255,22 @@ class PlexConnector:
                     # folder is another item with the same one. Every copy of the film gets the
                     # artwork, as a copy in another library does.
                     matches = library.search(guid=library_item.guid) or [library_item]
-                if matches and artwork.get('media_folder'):
+                if matches and media_info and media_info[0]:
                     # When the caller knows the imported path (a Radarr import), apply to the items
                     # holding that file only. On an upgrade the old item stays in the same folder
                     # until Plex rescans, so no item holding the new file means Plex has not
                     # scanned it in yet.
-                    matches = self._items_holding(matches, artwork['media_folder'], artwork.get('media_file', ()))
+                    matches = self._items_holding(matches, media_info[0], media_info[1])
                 for match in matches:
                     items.append(match)
                     lib_names.append(library_name)
             except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as e:
-                debug_me(f"Plex server timed out while searching '{artwork.get('title')} ({artwork.get('year')})' in {library.title}")
+                debug_me(f"Plex server timed out while searching '{title} ({year})' in {library.title}")
                 lib_names.append(f"ERROR:{library.title}")
                 pass
             except Exception as e:
                 # Continue checking other libraries if one fails
-                debug_me(f"Unable to find '{artwork.get('title')} ({artwork.get('year')})' as TMDb ID '{artwork.get('tmdb_id')}' in '{library.title}': {e}")
+                debug_me(f"Unable to find '{title} ({year})' as TMDb ID '{tmdb_id}' in '{library.title}': {e}")
                 pass
         for lib_name in lib_names:
             if "ERROR" in lib_name:
@@ -333,3 +338,28 @@ class PlexConnector:
 
         debug_me(f"'{title} ({year})' not found in any library")
         return "unavailable", None, None, None
+
+    def get_item_from_tmdb_id(self, tmdb_id: int, media_type: str):
+        if not self.plex:
+            self.connect()
+        found_items = {}
+        libraries = self.tv_libraries if media_type == MediaType.TV_SHOW.value else self.movie_libraries if media_type == MediaType.MOVIE.value else None
+
+        if not libraries:
+            return {}
+        
+        for library in libraries:
+            item = None
+            try:
+                item = library.getGuid(f"tmdb://{tmdb_id}")
+            except (requests.exceptions.Timeout, requests.exceptions.ConnectionError) as e:
+                debug_me(f"Plex server timed out while searching for TMDb ID '{tmdb_id}' in {library.title}")
+                pass
+            except Exception as e:
+                # Continue checking other libraries if one fails
+                debug_me(f"Unable to find TMDb ID '{tmdb_id}' in '{library.title}': {e}")
+                pass
+            if item:
+                debug_me(f"Found TMDb ID '{tmdb_id}' in '{library.title}' as '{item.title}{f' ({item.year})' if item.year else ''}'")
+                found_items[library.title] = item
+        return found_items
