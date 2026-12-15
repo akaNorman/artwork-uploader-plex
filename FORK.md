@@ -23,7 +23,8 @@ With **Ranked mode** switched on in Settings, a bulk run of a file of ThePosterD
 7. **Seasons not in Plex yet** are saved to the asset folder (if *Stage assets* is on) and uploaded as soon
    as Plex has the season.
 
-Sonarr/Radarr imports (the webhook) use the same ranking and the same apply step once ranked mode is live.
+Sonarr/Radarr imports (the webhook) use the same ranking and the same apply step once ranked mode is live. With ranked mode on, upstream's
+"apply staged assets on Sonarr import" Kometa shortcut is not used, so imports always go through ranking.
 
 ## Dry run
 

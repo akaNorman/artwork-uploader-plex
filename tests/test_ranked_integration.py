@@ -142,3 +142,28 @@ def test_webhook_uses_ranked_path_only_when_live(monkeypatch):
     app_globals.config.ranked_mode = False
     assert WebhookService._ranked_enabled() is False
     assert WebhookService._ranked_dry_run() is False      # ranked mode off: upstream behaviour
+
+
+def test_webhook_ranked_dry_run_skips_upstream_staged_kometa_path(monkeypatch):
+    """A ranked dry run changes nothing on an import, even with upstream's staged-asset Kometa
+       auto-run switched on: that path is not taken and the import is logged and skipped."""
+    from unittest.mock import MagicMock
+    from services import webhook_service
+    from services.webhook_service import WebhookService, parse_event
+
+    monkeypatch.setattr(app_globals, "config", MagicMock(
+        ranked_mode=True, ranked_dry_run=True, save_to_kometa=True, kometa_auto_run=True), raising=False)
+    monkeypatch.setattr(app_globals, "plex", MagicMock(), raising=False)
+    logged, finished = [], []
+    monkeypatch.setattr(webhook_service, "_log", logged.append)
+    monkeypatch.setattr(WebhookService, "_resolve_staged_artwork",
+                        lambda self, event: pytest.fail("staged Kometa path must not run in ranked mode"))
+    monkeypatch.setattr(WebhookService, "_finish",
+                        lambda self, event, key, started_at, tally, outcome: finished.append(outcome))
+
+    event = parse_event({"eventType": "Download", "series": {"title": "Show", "year": 2020, "tmdbId": 42},
+                         "episodes": [{"seasonNumber": 1, "episodeNumber": 1}]})
+    WebhookService()._attempt(event, WebhookService._dedupe_key(event), "2026-01-01T00:00:00", ProcessingCallbacks())
+
+    assert finished == ["skipped"]
+    assert any("Show (2020)" in line and "dry run" in line for line in logged)
