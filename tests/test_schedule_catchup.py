@@ -467,9 +467,10 @@ def start_the_web_app(tmp_path, monkeypatch):
 
     def wait_for_the_runs(*args, **kwargs):
         globals.scheduler_service.stop()
+        # Daemon threads too: a run the scheduler starts inherits that from the scheduler's own thread
         for thread in set(threading.enumerate()) - threads_before:
-            if not thread.daemon:
-                thread.join(timeout=30)
+            thread.join(timeout=30)
+            assert not thread.is_alive(), f"{thread.name} did not finish"
 
     monkeypatch.setattr("web_routes.start_web_server", wait_for_the_runs)
 
