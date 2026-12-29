@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import pytest
 
-from artwork_uploader import process_bulk_file_on_schedule
+from artwork_curator import process_bulk_file_on_schedule
 from models.instance import Instance
 from services.run_history import RunHistory
 from core.enums import RunTrigger, RunOutcome
@@ -27,13 +27,13 @@ SCHEDULE_ID = str(uuid.uuid4())
 @pytest.fixture
 def history(tmp_path, monkeypatch):
     real_history = RunHistory(str(tmp_path / "run_history.json"))
-    monkeypatch.setattr("artwork_uploader.RunHistory", lambda: real_history)
+    monkeypatch.setattr("artwork_curator.RunHistory", lambda: real_history)
     return real_history
 
 
 @pytest.mark.unit
 def test_missing_bulk_file_is_recorded_as_failed(history):
-    with patch("artwork_uploader.find_bulk_file", return_value=None):
+    with patch("artwork_curator.find_bulk_file", return_value=None):
         process_bulk_file_on_schedule(Instance(mode="cli"), "missing.txt", SCHEDULE_ID)
 
     runs = history.get_runs()
@@ -48,7 +48,7 @@ def test_empty_bulk_file_is_recorded_as_skipped(history, tmp_path):
     empty_file = tmp_path / "empty.txt"
     empty_file.write_text("", encoding="utf-8")
 
-    with patch("artwork_uploader.find_bulk_file", return_value=str(empty_file)):
+    with patch("artwork_curator.find_bulk_file", return_value=str(empty_file)):
         process_bulk_file_on_schedule(Instance(mode="cli"), "empty.txt", SCHEDULE_ID)
 
     runs = history.get_runs()
@@ -58,7 +58,7 @@ def test_empty_bulk_file_is_recorded_as_skipped(history, tmp_path):
 
 @pytest.mark.unit
 def test_unexpected_failure_before_parsing_is_recorded(history):
-    with patch("artwork_uploader.find_bulk_file", side_effect=RuntimeError("boom")):
+    with patch("artwork_curator.find_bulk_file", side_effect=RuntimeError("boom")):
         process_bulk_file_on_schedule(Instance(mode="cli"), "broken.txt", SCHEDULE_ID)
 
     runs = history.get_runs()

@@ -1,5 +1,5 @@
 """
-Unified exception hierarchy for the Artwork Uploader application.
+Unified exception hierarchy for the Artwork Curator application.
 
 All custom exceptions inherit from ArtworkUploaderException for easier
 exception handling and to distinguish application errors from system errors.

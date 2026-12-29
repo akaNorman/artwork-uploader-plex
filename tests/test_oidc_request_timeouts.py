@@ -53,7 +53,7 @@ def oidc_harness(web_harness, monkeypatch):
     web_harness.config.oidc_enabled = True
     web_harness.config.oidc_issuer = "https://idp.example"
     web_harness.config.oidc_scopes = ["openid", "profile"]
-    web_harness.config.oidc_client_id = "artwork-uploader"
+    web_harness.config.oidc_client_id = "artwork-curator"
     web_harness.config.oidc_client_secret = "a-secret"
     monkeypatch.setattr(web_routes, "OAuth2Session", _StubOAuthSession)
     return web_harness

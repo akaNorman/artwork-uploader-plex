@@ -2,9 +2,12 @@ FROM python:3.14-slim-bookworm
 
 # Prevent Python from writing .pyc files and buffer logs
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    RUNNING_IN_DOCKER=1
 
-# Set working directory
+# Fork: the app stays in /artwork-uploader (upstream moved it to /artwork-curator in 1.7.2), so the
+# folders an existing container maps (config, bulk_imports, logs) keep working. The app uses paths
+# relative to this folder, so the name matters to nothing else.
 WORKDIR /artwork-uploader
 
 # Install Docker CLI binary & system dependencies
@@ -33,4 +36,4 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD python -c "import urllib.request; exit(0 if urllib.request.urlopen('http://localhost:4567/api/health').getcode() == 200 else 1)"
 
 # Run application
-ENTRYPOINT ["python", "artwork_uploader.py"]
+ENTRYPOINT ["python", "artwork_curator.py"]

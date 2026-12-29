@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 import core.globals as globals
-from artwork_uploader import parse_bulk_file_from_cli, process_bulk_import_from_ui
+from artwork_curator import parse_bulk_file_from_cli, process_bulk_import_from_ui
 from core.enums import RunOutcome
 from models.callbacks import ProcessingCallbacks
 from models.instance import Instance
@@ -125,12 +125,12 @@ def _counter_field_names():
 def _callbacks_built_by(start_the_run, tmp_path):
     """Execute a run with stubbed dependencies and extract the generated ProcessingCallbacks."""
     with (
-        patch("artwork_uploader.ArtworkProcessor") as processor_class,
-        patch("artwork_uploader.RunHistory", lambda: RunHistory(str(tmp_path / "run_history.json"))),
-        patch("artwork_uploader.notify_web"),
-        patch("artwork_uploader.update_log"),
-        patch("artwork_uploader.update_status"),
-        patch("artwork_uploader.debug_me"),
+        patch("artwork_curator.ArtworkProcessor") as processor_class,
+        patch("artwork_curator.RunHistory", lambda: RunHistory(str(tmp_path / "run_history.json"))),
+        patch("artwork_curator.notify_web"),
+        patch("artwork_curator.update_log"),
+        patch("artwork_curator.update_status"),
+        patch("artwork_curator.debug_me"),
     ):
         processor_class.return_value.scrape_and_process.return_value = ("A Title", "An Author")
         start_the_run()

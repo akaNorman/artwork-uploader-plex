@@ -1,7 +1,7 @@
 """
 Service for bulk import file I/O operations.
 
-Extracted from artwork_uploader.py to reduce file size and improve
+Extracted from artwork_curator.py to reduce file size and improve
 maintainability.
 """
 
@@ -31,9 +31,25 @@ class BulkFileService:
 
         Returns:
             Full path to the bulk import file
+
+        Raises:
+            ValueError: If the name is not a plain .txt file name inside bulk_imports/
         """
-        bulk_filename = filename if filename else "bulk_import.txt"
-        return os.path.join(self.base_dir, self.bulk_imports_path, bulk_filename)
+        bulk_filename = filename if filename is not None else "bulk_import.txt"
+
+        # The name arrives from the web socket, so it must not be able to walk out of
+        # bulk_imports/ with ../, an absolute path or a symlink.
+        if not bulk_filename or os.path.basename(bulk_filename) != bulk_filename:
+            raise ValueError(f"Invalid bulk import filename: {bulk_filename!r}")
+        if not bulk_filename.endswith(".txt"):
+            raise ValueError(f"Bulk import filename must end in .txt: {bulk_filename!r}")
+
+        file_path = os.path.join(self.base_dir, self.bulk_imports_path, bulk_filename)
+        bulk_dir = os.path.realpath(os.path.join(self.base_dir, self.bulk_imports_path))
+        if os.path.dirname(os.path.realpath(file_path)) != bulk_dir:
+            raise ValueError(f"Bulk import file is outside the bulk imports folder: {bulk_filename!r}")
+
+        return file_path
 
     def file_exists(self, filename: Optional[str] = None) -> bool:
         """

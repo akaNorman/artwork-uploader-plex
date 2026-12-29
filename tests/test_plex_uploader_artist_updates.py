@@ -75,7 +75,7 @@ def _uploader(target, candidate_id, *, allow, artist_assets=ARTIST_ASSETS, skip_
 # --- the allow_artist_updates truth table -----------------------------------------------
 
 def test_hand_set_custom_is_never_touched():
-    # A locked field with no artwork-uploader label of this type was set by hand. This must hold
+    # A locked field with no artwork-curator label of this type was set by hand. This must hold
     # whether the option is on or off - it is the whole safety property.
     for allow in (False, True):
         target = _Target(labels=[], locked=True)

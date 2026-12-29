@@ -1,0 +1,8 @@
+<?xml version="1.0"?>
+<CommunityApplications>
+  <Profile>
+Artwork Curator applies poster sets from ThePosterDB and Mediux to your Plex libraries, from a web UI, on a schedule or from a Sonarr or Radarr import. This repository holds the app and its Unraid template. For help, open an issue on GitHub.
+  </Profile>
+  <Icon>https://raw.githubusercontent.com/NakedRoboticCore/artwork-curator/main/static/icon-256.png</Icon>
+  <WebPage>https://github.com/NakedRoboticCore/artwork-curator</WebPage>
+</CommunityApplications>

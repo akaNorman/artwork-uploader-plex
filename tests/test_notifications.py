@@ -6,6 +6,7 @@ Covers:
   conservative enough that an upgrade does not start sending more than before.
 - normalize_notification_channels(), used both by Config.load() and by the web save route.
 - utils.notifications.send_notification() only notifying channels subscribed to the given event.
+- The log naming a channel by its URL's scheme, because the rest of the URL holds a credential.
 """
 
 import uuid
@@ -14,12 +15,13 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 import core.globals as globals
-from artwork_uploader import process_bulk_file_on_schedule, process_bulk_import_from_ui, run_bulk_import_scrape_in_thread
+import utils.notifications as notifications
+from artwork_curator import process_bulk_file_on_schedule, process_bulk_import_from_ui, run_bulk_import_scrape_in_thread
 from core.config import Config, normalize_notification_channels
 from core.constants import DEFAULT_NOTIFICATION_EVENTS
 from core.enums import NotificationEvent
 from models.instance import Instance
-from utils.notifications import send_notification
+from utils.notifications import log_to_file, send_notification
 
 
 # A run counts as scheduled when it carries a schedule id. The value itself is
@@ -143,6 +145,42 @@ def test_send_notification_skips_all_channels_when_none_are_subscribed():
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("debug", [False, True], ids=["debug-off", "debug-on"])
+@pytest.mark.parametrize("sent, wording", [(True, "sent successfully"), (False, "failed to send")])
+@pytest.mark.parametrize("url, named", [
+    ("discord://1234/chan-key", "discord://***"),
+    ("mailto://quokka:chan-key@mail.invalid", "mailto://***"),
+    ("https://hooks.invalid/chan-key", "https://***"),
+    ("46elks://quokka:chan-key@sms.invalid", "46elks://***"),
+    ("Discord://1234/chan-key", "Discord://***"),
+    ("1234/chan-key", "***"),
+    ("discord:/1234/chan-key?avatar_url=https://art.invalid", "***"),
+    ({"schema": "json", "host": "hooks.invalid", "password": "chan-key"}, "***"),
+])
+def test_a_run_notification_logs_the_scheme_and_no_credential(
+    url, named, sent, wording, debug, tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setattr(notifications, "DEFAULT_LOG_PATH", str(tmp_path))
+    monkeypatch.setattr("apprise.Apprise.notify", lambda self, **kwargs: sent)
+    monkeypatch.setattr(globals, "debug", debug)
+    monkeypatch.setattr(globals, "config", MagicMock(apprise_urls=[{"url": url, "events": []}]))
+    web_socket = MagicMock()
+    monkeypatch.setattr(globals, "web_socket", web_socket)
+    monkeypatch.setattr(globals.run_log, "path", None, raising=False)
+    log_file = log_to_file("bulk.txt")
+
+    send_notification(Instance("abc", "web"), "Run completed")
+
+    with open(log_file, encoding="utf-8") as run_log:
+        written = run_log.read()
+    printed = capsys.readouterr().out
+    emitted = str(web_socket.emit.call_args_list)
+    for output in (written, printed, emitted):
+        assert "chan-key" not in output
+        assert f"{wording} for URL: {named}" in output
+
+
+@pytest.mark.unit
 def test_scheduled_run_with_missing_bulk_file_fires_failed_to_start():
     """The case the ticket cares about most: a scheduled run that never happens must
     still notify, using the run_failed_to_start event rather than staying silent."""
@@ -152,9 +190,9 @@ def test_scheduled_run_with_missing_bulk_file_fires_failed_to_start():
         events_sent.append(event)
 
     with (
-        patch("artwork_uploader.find_bulk_file", return_value=None),
-        patch("artwork_uploader.send_notification", side_effect=fake_send_notification),
-        patch("artwork_uploader.update_log"),
+        patch("artwork_curator.find_bulk_file", return_value=None),
+        patch("artwork_curator.send_notification", side_effect=fake_send_notification),
+        patch("artwork_curator.update_log"),
     ):
         process_bulk_file_on_schedule(Instance(mode="cli"), "missing.txt", SCHEDULE_ID)
 
@@ -174,10 +212,10 @@ def test_scheduled_run_with_empty_bulk_file_fires_skipped(tmp_path):
         events_sent.append(event)
 
     with (
-        patch("artwork_uploader.find_bulk_file", return_value=str(empty_file)),
-        patch("artwork_uploader.send_notification", side_effect=fake_send_notification),
-        patch("artwork_uploader.update_log"),
-        patch("artwork_uploader.run_bulk_import_scrape_in_thread") as mock_run,
+        patch("artwork_curator.find_bulk_file", return_value=str(empty_file)),
+        patch("artwork_curator.send_notification", side_effect=fake_send_notification),
+        patch("artwork_curator.update_log"),
+        patch("artwork_curator.run_bulk_import_scrape_in_thread") as mock_run,
     ):
         process_bulk_file_on_schedule(Instance(mode="cli"), "empty.txt", SCHEDULE_ID)
 
@@ -190,15 +228,15 @@ def test_manual_run_with_no_valid_entries_stays_silent_unless_notify_opted_in():
     """Manual runs must default to not notifying (today's behaviour) and only notify
     when the caller explicitly opts in via notify=True."""
     with (
-        patch("artwork_uploader.send_notification") as mock_send_notification,
-        patch("artwork_uploader.update_status"),
+        patch("artwork_curator.send_notification") as mock_send_notification,
+        patch("artwork_curator.update_status"),
     ):
         run_bulk_import_scrape_in_thread(Instance(mode="cli"), "# just a comment\n", "bulk.txt", notify=False)
     mock_send_notification.assert_not_called()
 
     with (
-        patch("artwork_uploader.send_notification") as mock_send_notification,
-        patch("artwork_uploader.update_status"),
+        patch("artwork_curator.send_notification") as mock_send_notification,
+        patch("artwork_curator.update_status"),
     ):
         run_bulk_import_scrape_in_thread(Instance(mode="cli"), "# just a comment\n", "bulk.txt", notify=True)
     mock_send_notification.assert_called_once()
@@ -213,8 +251,8 @@ def test_scheduled_run_with_no_valid_entries_keeps_scheduled_wording():
     """The scheduled counterpart of the manual-run test above: the message must say
     'Scheduled' here, since it genuinely was a scheduled run."""
     with (
-        patch("artwork_uploader.send_notification") as mock_send_notification,
-        patch("artwork_uploader.update_status"),
+        patch("artwork_curator.send_notification") as mock_send_notification,
+        patch("artwork_curator.update_status"),
     ):
         run_bulk_import_scrape_in_thread(Instance(mode="cli"), "# just a comment\n", "bulk.txt", schedule_id=SCHEDULE_ID, notify=False)
 
@@ -242,12 +280,12 @@ def test_clean_and_errored_completions_notify_different_events():
 
         # Clean run: scrape_and_upload never raises.
         with (
-            patch("artwork_uploader.scrape_and_upload"),
-            patch("artwork_uploader.send_notification", side_effect=fake_send_notification),
-            patch("artwork_uploader.update_log"),
-            patch("artwork_uploader.update_status"),
-            patch("artwork_uploader.notify_web"),
-            patch("artwork_uploader.debug_me"),
+            patch("artwork_curator.scrape_and_upload"),
+            patch("artwork_curator.send_notification", side_effect=fake_send_notification),
+            patch("artwork_curator.update_log"),
+            patch("artwork_curator.update_status"),
+            patch("artwork_curator.notify_web"),
+            patch("artwork_curator.debug_me"),
         ):
             process_bulk_import_from_ui(instance, [MagicMock()], "clean.txt", schedule_id=SCHEDULE_ID)
 
@@ -257,12 +295,12 @@ def test_clean_and_errored_completions_notify_different_events():
         events_sent.clear()
         from core.exceptions import ScraperException
         with (
-            patch("artwork_uploader.scrape_and_upload", side_effect=ScraperException("boom")),
-            patch("artwork_uploader.send_notification", side_effect=fake_send_notification),
-            patch("artwork_uploader.update_log"),
-            patch("artwork_uploader.update_status"),
-            patch("artwork_uploader.notify_web"),
-            patch("artwork_uploader.debug_me"),
+            patch("artwork_curator.scrape_and_upload", side_effect=ScraperException("boom")),
+            patch("artwork_curator.send_notification", side_effect=fake_send_notification),
+            patch("artwork_curator.update_log"),
+            patch("artwork_curator.update_status"),
+            patch("artwork_curator.notify_web"),
+            patch("artwork_curator.debug_me"),
         ):
             process_bulk_import_from_ui(instance, [MagicMock()], "errored.txt", schedule_id=SCHEDULE_ID)
 
@@ -285,15 +323,15 @@ def test_plex_setup_incomplete_notifies_failed_to_start_only_when_notify_enabled
         instance = Instance(mode="cli")
 
         with (
-            patch("artwork_uploader.send_notification") as mock_send_notification,
-            patch("artwork_uploader.update_status"),
+            patch("artwork_curator.send_notification") as mock_send_notification,
+            patch("artwork_curator.update_status"),
         ):
             process_bulk_import_from_ui(instance, [MagicMock()], "test.txt", notify=False)
         mock_send_notification.assert_not_called()
 
         with (
-            patch("artwork_uploader.send_notification") as mock_send_notification,
-            patch("artwork_uploader.update_status"),
+            patch("artwork_curator.send_notification") as mock_send_notification,
+            patch("artwork_curator.update_status"),
         ):
             process_bulk_import_from_ui(instance, [MagicMock()], "test.txt", schedule_id=SCHEDULE_ID, notify=False)
         mock_send_notification.assert_called_once_with(
@@ -318,12 +356,12 @@ def test_cancelled_run_notifies_run_cancelled_specifically():
         instance = Instance(mode="cli")
 
         with (
-            patch("artwork_uploader.scrape_and_upload") as mock_scrape_and_upload,
-            patch("artwork_uploader.send_notification") as mock_send_notification,
-            patch("artwork_uploader.update_log"),
-            patch("artwork_uploader.update_status"),
-            patch("artwork_uploader.notify_web"),
-            patch("artwork_uploader.debug_me"),
+            patch("artwork_curator.scrape_and_upload") as mock_scrape_and_upload,
+            patch("artwork_curator.send_notification") as mock_send_notification,
+            patch("artwork_curator.update_log"),
+            patch("artwork_curator.update_status"),
+            patch("artwork_curator.notify_web"),
+            patch("artwork_curator.debug_me"),
         ):
             process_bulk_import_from_ui(instance, [MagicMock()], "cancelled.txt", schedule_id=SCHEDULE_ID)
 
@@ -363,12 +401,12 @@ def test_mid_run_crash_after_processing_is_not_reported_as_failed_to_start():
             raise PlexConnectorException("Plex connection dropped")
 
         with (
-            patch("artwork_uploader.scrape_and_upload", side_effect=flaky_scrape_and_upload),
-            patch("artwork_uploader.send_notification") as mock_send_notification,
-            patch("artwork_uploader.update_log"),
-            patch("artwork_uploader.update_status"),
-            patch("artwork_uploader.notify_web"),
-            patch("artwork_uploader.debug_me"),
+            patch("artwork_curator.scrape_and_upload", side_effect=flaky_scrape_and_upload),
+            patch("artwork_curator.send_notification") as mock_send_notification,
+            patch("artwork_curator.update_log"),
+            patch("artwork_curator.update_status"),
+            patch("artwork_curator.notify_web"),
+            patch("artwork_curator.debug_me"),
         ):
             process_bulk_import_from_ui(instance, [MagicMock(), MagicMock()], "nightly.txt", schedule_id=SCHEDULE_ID)
 
@@ -398,12 +436,12 @@ def test_mid_run_crash_before_any_processing_is_reported_as_failed_to_start():
         from core.exceptions import PlexConnectorException
 
         with (
-            patch("artwork_uploader.scrape_and_upload", side_effect=PlexConnectorException("Plex connection dropped")),
-            patch("artwork_uploader.send_notification") as mock_send_notification,
-            patch("artwork_uploader.update_log"),
-            patch("artwork_uploader.update_status"),
-            patch("artwork_uploader.notify_web"),
-            patch("artwork_uploader.debug_me"),
+            patch("artwork_curator.scrape_and_upload", side_effect=PlexConnectorException("Plex connection dropped")),
+            patch("artwork_curator.send_notification") as mock_send_notification,
+            patch("artwork_curator.update_log"),
+            patch("artwork_curator.update_status"),
+            patch("artwork_curator.notify_web"),
+            patch("artwork_curator.debug_me"),
         ):
             process_bulk_import_from_ui(instance, [MagicMock()], "nightly.txt", schedule_id=SCHEDULE_ID)
 
@@ -437,12 +475,12 @@ def test_an_upload_that_exhausted_its_retries_sends_completed_with_errors():
             tally.failed(1)
 
         with (
-            patch("artwork_uploader.scrape_and_upload", side_effect=fake_scrape),
-            patch("artwork_uploader.send_notification", side_effect=fake_send_notification),
-            patch("artwork_uploader.update_log"),
-            patch("artwork_uploader.update_status"),
-            patch("artwork_uploader.notify_web"),
-            patch("artwork_uploader.debug_me"),
+            patch("artwork_curator.scrape_and_upload", side_effect=fake_scrape),
+            patch("artwork_curator.send_notification", side_effect=fake_send_notification),
+            patch("artwork_curator.update_log"),
+            patch("artwork_curator.update_status"),
+            patch("artwork_curator.notify_web"),
+            patch("artwork_curator.debug_me"),
         ):
             process_bulk_import_from_ui(Instance(mode="cli"), [MagicMock()], "retries.txt", schedule_id=SCHEDULE_ID)
 

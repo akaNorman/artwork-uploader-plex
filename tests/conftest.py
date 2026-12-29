@@ -12,7 +12,6 @@ from pathlib import Path
 
 import pytest
 from flask import Flask
-from flask_socketio import SocketIO
 
 import core.globals as app_globals
 import web_routes
@@ -45,11 +44,16 @@ CONFIG_DEFAULTS = {
 }
 
 
+class StubConfig(types.SimpleNamespace):
+    def load(self):
+        """The real one rereads config.json. The stand-in already holds whatever the test set."""
+
+
 def make_config(**overrides):
     """A stand-in config carrying the settings the routes and handlers read."""
     settings = dict(CONFIG_DEFAULTS)
     settings.update(overrides)
-    return types.SimpleNamespace(**settings)
+    return StubConfig(**settings)
 
 
 class WebHarness:
@@ -72,10 +76,10 @@ def web_harness(monkeypatch):
     config = make_config()
 
     app = Flask("web_routes_test", template_folder=str(REPO_ROOT / "templates"))
-    app.config["SECRET_KEY"] = "test-secret-key"
+    web_routes.configure_session(app)
     app.config["SERVER_NAME"] = "localhost"
 
-    socket = SocketIO(app, async_mode="threading")
+    socket = web_routes.create_web_socket(app)
 
     monkeypatch.setattr(app_globals, "config", config)
     monkeypatch.setattr(app_globals, "web_socket", socket)

@@ -2,7 +2,7 @@
 Service layer for business logic.
 
 This package contains service classes that encapsulate business logic
-to reduce the size of the monolithic artwork_uploader.py file.
+to reduce the size of the monolithic artwork_curator.py file.
 """
 
 from .bulk_file_service import BulkFileService

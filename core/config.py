@@ -91,11 +91,13 @@ class Config:
         base_url: Plex server URL
         token: Plex authentication token
         plex_local_assets: Save assets locally to media folders
-        path_mappings: Path mappings for media folders between Plex and Artwork Uploader
+        path_mappings: Path mappings for media folders between Plex and Artwork Curator
         bulk_txt: Default bulk import filename
         tv_library: List of TV library names in Plex
         movie_library: List of movie library names in Plex
         mediux_filters: Default filters for MediUX scraping
+        mediux_original_quality: Default Mediux quality setting
+        mediux_quality_fallback: Fall back to JPEG alternatives if original asset too large
         tpdb_filters: Default filters for ThePosterDB scraping
         kometa_base: Base directory for Kometa asset storage
         temp_dir: (Optional) Temporary directory for testing purposes
@@ -126,7 +128,7 @@ class Config:
         oidc_scopes: List of OIDC scopes for the authentication session
         oidc_groups_claim: OIDC claim containing the group memberships for users
         oidc_allowed_groups: Only authorize login for members of selected groups, or any authenticated user if none specified
-        external_url: External URL for the Artwork-Uploader app, used to construct the OIDC callback URI (must be https)
+        external_url: External URL for the artwork-curator app, used to construct the OIDC callback URI (must be https)
         apprise_urls: List of notification channels, each {"url": Apprise URL, "events": list of event names the channel is subscribed to}
         enable_webhooks: Whether the Sonarr/Radarr import webhook endpoint is enabled
         webhook_token: Shared secret required on webhook requests
@@ -148,6 +150,8 @@ class Config:
         self.tv_library: List[str] = []
         self.movie_library: List[str] = []
         self.mediux_filters: List[str] = DEFAULT_MEDIUX_FILTERS
+        self.mediux_original_quality: bool = True
+        self.mediux_quality_fallback: bool = True
         self.tpdb_filters: List[str] = DEFAULT_TPDB_FILTERS
         self.kometa_base: str = ""
         self.temp_dir: str = ""
@@ -213,6 +217,8 @@ class Config:
             self.tv_library = config.get("tv_library", [])
             self.movie_library = config.get("movie_library", [])
             self.mediux_filters = config.get("mediux_filters", [])
+            self.mediux_original_quality = config.get("mediux_original_quality", True)
+            self.mediux_quality_fallback = config.get("mediux_quality_fallback", True)
             self.tpdb_filters = config.get("tpdb_filters", [])
             docker_kometa_base_missing = False
             docker_kometa_config_missing = False
@@ -317,6 +323,8 @@ class Config:
             "tv_library": [],
             "movie_library": [],
             "mediux_filters": DEFAULT_MEDIUX_FILTERS,
+            "mediux_original_quality": True,
+            "mediux_quality_fallback": True,
             "tpdb_filters": DEFAULT_TPDB_FILTERS,
             "kometa_base": "",
             "temp_dir": "",
@@ -393,6 +401,8 @@ class Config:
             "tv_library": self.tv_library,
             "movie_library": self.movie_library,
             "mediux_filters": self.mediux_filters,
+            "mediux_original_quality": self.mediux_original_quality,
+            "mediux_quality_fallback": self.mediux_quality_fallback,
             "tpdb_filters": self.tpdb_filters,
             "kometa_base": self.kometa_base,
             "temp_dir": self.temp_dir,
@@ -435,7 +445,7 @@ class Config:
             "upload_retry_attempts": self.upload_retry_attempts,
             "upload_retry_backoff_seconds": self.upload_retry_backoff_seconds,
             "ranked_mode": self.ranked_mode,
-            "ranked_dry_run": self.ranked_dry_run
+            "ranked_dry_run": self.ranked_dry_run,
         }
 
         try:

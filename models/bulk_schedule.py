@@ -1,6 +1,12 @@
+import re
 import uuid
 from typing import Optional
 from datetime import datetime, timedelta
+
+from core.enums import IntervalUnit
+
+# A daily time as the web UI's time input sends it: 24-hour HH:MM.
+DAILY_TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 
 class BulkSchedule:
     def __init__(
@@ -23,6 +29,41 @@ class BulkSchedule:
         self.last_run = last_run
         self.next_run = next_run
         self.last_run_status = last_run_status
+
+    def is_well_formed(self) -> bool:
+        """ True when the scheduler can take this schedule: a daily time as HH:MM, or a whole number
+        of at least one hour or day, any last run as an ISO timestamp with no time zone, and a next
+        run that stays inside the calendar """
+
+        if self.time:
+            if not (isinstance(self.time, str) and DAILY_TIME.fullmatch(self.time)):
+                return False
+            step_unit, step_value = "days", 1
+        elif (
+            type(self.interval_value) is int
+            and self.interval_value >= 1
+            and self.interval_unit in [unit.value for unit in IntervalUnit]
+        ):
+            step_unit, step_value = self.interval_unit, self.interval_value
+        else:
+            return False
+
+        # compute_next_run and the catch-up add the step to now and to the last run, then compare
+        # the result with a naive now. A sum past year 9999 or a last run with a time zone raises.
+        try:
+            now = datetime.now()
+            last_run_at = datetime.fromisoformat(self.last_run) if self.last_run else now
+            return max(now, last_run_at) + timedelta(**{step_unit: step_value}) > now
+        except (TypeError, ValueError, OverflowError):
+            return False
+
+    def holds_next_run(self) -> bool:
+        """ True when next_run is a time the scheduler can compare with its own clock, which has no time zone """
+
+        try:
+            return datetime.fromisoformat(self.next_run).tzinfo is None
+        except (TypeError, ValueError):
+            return False
 
     def compute_next_run(self):
         """ Helper function to compute the next run time for any schedule """

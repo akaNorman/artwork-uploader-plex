@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Artwork Uploader for Plex</title>
+    <title>Artwork Curator</title>
     <link rel="icon" href="/static/favicon.ico" sizes="16x16 32x32 48x48">
     <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
     <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
@@ -42,49 +42,87 @@
     </svg>
 
 
-    <div class="container mt-4">
-        <div class="mb-4 row">
-            <div class="col">
-                <h1 class="d-inline-flex gap-1">
-                    <svg class="app-logo" width="50" height="50" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
-                        <!-- Film strip frame -->
-                        <rect x="10" y="20" width="80" height="60" rx="4" fill="none" stroke="currentColor" stroke-width="3"/>
+    <div class="container">
+        <!-- Sticky Top Header + Main Tabs -->
+        <div class="sticky-app-header sticky-top bg-body pt-4">
+            <div class="mb-0 row">
+                <div class="col">
+                    <h1 class="d-inline-flex gap-1">
+                        <svg class="app-logo" width="50" height="50" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+                            <!-- Film strip frame -->
+                            <rect x="10" y="20" width="80" height="60" rx="4" fill="none" stroke="currentColor" stroke-width="3"/>
 
-                        <!-- Film perforations (left side) -->
-                        <rect x="12" y="25" width="6" height="4" fill="currentColor"/>
-                        <rect x="12" y="38" width="6" height="4" fill="currentColor"/>
-                        <rect x="12" y="51" width="6" height="4" fill="currentColor"/>
-                        <rect x="12" y="64" width="6" height="4" fill="currentColor"/>
+                            <!-- Film perforations (left side) -->
+                            <rect x="12" y="25" width="6" height="4" fill="currentColor"/>
+                            <rect x="12" y="38" width="6" height="4" fill="currentColor"/>
+                            <rect x="12" y="51" width="6" height="4" fill="currentColor"/>
+                            <rect x="12" y="64" width="6" height="4" fill="currentColor"/>
 
-                        <!-- Film perforations (right side) -->
-                        <rect x="82" y="25" width="6" height="4" fill="currentColor"/>
-                        <rect x="82" y="38" width="6" height="4" fill="currentColor"/>
-                        <rect x="82" y="51" width="6" height="4" fill="currentColor"/>
-                        <rect x="82" y="64" width="6" height="4" fill="currentColor"/>
+                            <!-- Film perforations (right side) -->
+                            <rect x="82" y="25" width="6" height="4" fill="currentColor"/>
+                            <rect x="82" y="38" width="6" height="4" fill="currentColor"/>
+                            <rect x="82" y="51" width="6" height="4" fill="currentColor"/>
+                            <rect x="82" y="64" width="6" height="4" fill="currentColor"/>
 
-                        <!-- Image/poster inside -->
-                        <rect x="24" y="28" width="52" height="44" rx="2" fill="currentColor" opacity="0.15"/>
+                            <!-- Image/poster inside -->
+                            <rect x="24" y="28" width="52" height="44" rx="2" fill="currentColor" opacity="0.15"/>
 
-                        <!-- Upload arrow -->
-                        <g transform="translate(50, 50)">
-                            <path d="M 0,-12 L -8,0 L -3,0 L -3,12 L 3,12 L 3,0 L 8,0 Z" fill="currentColor"/>
-                        </g>
-                    </svg>
-                    <span class="app-title text-nowrap">Artwork Uploader for Plex&nbsp;<span id="app-version" style="font-size: x-small;"></span></span>
-                </h1>
+                            <!-- Upload arrow -->
+                            <g transform="translate(50, 50)">
+                                <path d="M 0,-12 L -8,0 L -3,0 L -3,12 L 3,12 L 3,0 L 8,0 Z" fill="currentColor"/>
+                            </g>
+                        </svg>
+                        <span class="app-title text-nowrap">Artwork Curator&nbsp;<span id="app-version" style="font-size: x-small;"></span></span>
+                    </h1>
+                </div>
+            </div>
+            <!-- New version alert -->
+            <div class="alert alert-info rounded-4 d-flex align-items-center d-none mt-0" id="version_notifier">
+                <div class="flex-grow-1 flex-shrink-1 pe-3">
+                    <i class="bi bi-megaphone-fill"></i>&ensp;A new version is now available: <span id="latest_version"></span>.
+                    <br><span id="docker_update_message"></span>
+                </div>
+                <button class="btn btn-danger btn-sm rounded-pill text-nowrap d-none me-2" id="btnUpdate">
+                    <i class="bi bi-shift"></i>&nbsp;Update Now&nbsp;
+                </button>
+            </div>            
+            <!-- Bootstrap Tabs -->
+            <div class="nav-tabs-wrapper">
+                <nav class="nav nav-tabs nav-tabs-scrollable" id="myTab">
+                    <a class="nav-link collapse" id="scraper-tab" data-bs-target="#scraper" type="button"
+                    role="tab" aria-controls="scraper" aria-selected="true"><i class="bi bi-arrow-repeat"></i>&ensp;Scraper
+                    <i class="bi bi-stop-circle text-danger ms-2 d-none" id="scrape-cancel" title="Cancel operation" style="cursor: pointer; opacity: 0.8;"></i> </a>
+                    
+                    <a class="nav-link collapse" id="bulk-import-tab" data-bs-target="#bulk-import" type="button"
+                    role="tab" aria-controls="bulk-import" aria-selected="false"><i class="bi bi-text-left"></i>&ensp;Bulk Import
+                    <i class="bi bi-stop-circle text-danger ms-2 d-none" id="bulk-import-cancel" title="Cancel operation" style="cursor: pointer; opacity: 0.8;"></i> </a>
+                    
+                    <a class="nav-link collapse" id="uploader-tab" data-bs-target="#uploader" type="button"
+                    role="tab" aria-controls="uploader" aria-selected="true"><i class="bi bi-cloud-arrow-up"></i>&ensp;Uploader
+                    <i class="bi bi-stop-circle text-danger ms-2 d-none" id="upload-cancel" title="Cancel operation" style="cursor: pointer; opacity: 0.8;"></i> </a>
+                    
+                    <a class="nav-link collapse" id="scraping-log-tab" data-bs-toggle="tab" data-bs-target="#scraping-log" type="button"
+                    role="tab" aria-controls="scraping-log" aria-selected="false"><span class="d-none d-sm-inline-block"></span><i class="bi bi-activity"></i>&ensp;Log</a>
+                    
+                    <a class="nav-link collapse" id="run-history-tab" data-bs-toggle="tab" data-bs-target="#run-history" type="button"
+                    role="tab" aria-controls="run-history" aria-selected="false"><i class="bi bi-clock-history"></i>&ensp;History</a>
+
+                    <a class="nav-link collapse" id="artwork-tab" data-bs-toggle="tab" data-bs-target="#artwork" type="button"
+                    role="tab" aria-controls="artwork" aria-selected="false"><i class="bi bi-images"></i>&ensp;Artwork</a>
+                    
+                    <a class="nav-link active" id="settings-tab" data-bs-toggle="tab" data-bs-target="#settings" type="button" role="tab"
+                    aria-controls="config" aria-selected="false"><i class="bi bi-sliders"></i>&ensp;Settings</a>
+
+                    <a class="nav-link collapse" id="about-tab" data-bs-toggle="tab" data-bs-target="#about" type="button"
+                    role="tab" aria-controls="about" aria-selected="false"><i class="bi bi-code-slash"></i>&ensp;About</a>
+                    
+                    <a class="nav-link ms-auto" id="logout-link" href="/logout" style="display: none;">
+                        <i class="bi bi-box-arrow-right"></i>&ensp;Logout
+                    </a>
+                </nav>
             </div>
         </div>
-
-        <div class="alert alert-info rounded-4 d-flex align-items-center d-none" id="version_notifier">
-            <div class="flex-grow-1 flex-shrink-1 pe-3">
-                <i class="bi bi-megaphone-fill"></i>&ensp;A new version is now available: <span id="latest_version"></span>.
-                <br><span id="docker_update_message"></span>
-            </div>
-            <button class="btn btn-danger btn-sm rounded-pill text-nowrap d-none" id="btnUpdate">
-                <i class="bi bi-shift"></i>&nbsp;Update Now&nbsp;
-            </button>
-        </div>
-
+        <!-- Container for Status message banners -->
         <div class="fixed-top w-100 mx-auto mt-3" id="status_container">
             <div class="container">
                 <div class="row m-1 rounded-4 fade shadow-sm" id="status">
@@ -92,48 +130,13 @@
                         <div class="p-3 d-flex align-items-center gap-2">
                             <span id="status_spinner" class="spinner-border spinner-border-sm collapse" aria-hidden="true"></span>
                             <i id="status_icon" class="bi-alarm"></i>
-                            <span id="status_message">Welcome to Artwork Uploader for Plex!</span>
+                            <span id="status_message">Welcome to Artwork Curator!</span>
                         </div>
                     </div>
                 </div>
             </div>
         </div>
 
-        <!-- Bootstrap Tabs -->
-        <div class="nav-tabs-wrapper">
-            <nav class="nav nav-tabs nav-tabs-scrollable" id="myTab">
-                <a class="nav-link collapse" id="scraper-tab" data-bs-target="#scraper" type="button"
-                role="tab" aria-controls="scraper" aria-selected="true"><i class="bi bi-arrow-repeat"></i>&ensp;Scraper
-                <i class="bi bi-stop-circle text-danger ms-2 d-none" id="scrape-cancel" title="Cancel operation" style="cursor: pointer; opacity: 0.8;"></i> </a>
-                
-                <a class="nav-link collapse" id="bulk-import-tab" data-bs-target="#bulk-import" type="button"
-                role="tab" aria-controls="bulk-import" aria-selected="false"><i class="bi bi-text-left"></i>&ensp;Bulk Import
-                <i class="bi bi-stop-circle text-danger ms-2 d-none" id="bulk-import-cancel" title="Cancel operation" style="cursor: pointer; opacity: 0.8;"></i> </a>
-                
-                <a class="nav-link collapse" id="uploader-tab" data-bs-target="#uploader" type="button"
-                role="tab" aria-controls="uploader" aria-selected="true"><i class="bi bi-cloud-arrow-up"></i>&ensp;Uploader
-                <i class="bi bi-stop-circle text-danger ms-2 d-none" id="upload-cancel" title="Cancel operation" style="cursor: pointer; opacity: 0.8;"></i> </a>
-                
-                <a class="nav-link collapse" id="scraping-log-tab" data-bs-toggle="tab" data-bs-target="#scraping-log" type="button"
-                role="tab" aria-controls="scraping-log" aria-selected="false"><span class="d-none d-sm-inline-block"></span><i class="bi bi-activity"></i>&ensp;Log</a>
-                
-                <a class="nav-link collapse" id="run-history-tab" data-bs-toggle="tab" data-bs-target="#run-history" type="button"
-                role="tab" aria-controls="run-history" aria-selected="false"><i class="bi bi-clock-history"></i>&ensp;History</a>
-
-                <a class="nav-link collapse" id="artwork-tab" data-bs-toggle="tab" data-bs-target="#artwork" type="button"
-                role="tab" aria-controls="artwork" aria-selected="false"><i class="bi bi-images"></i>&ensp;Artwork</a>
-
-                <a class="nav-link active" id="settings-tab" data-bs-toggle="tab" data-bs-target="#settings" type="button" role="tab"
-                aria-controls="config" aria-selected="false"><i class="bi bi-sliders"></i>&ensp;Settings</a>
-
-                <a class="nav-link collapse" id="about-tab" data-bs-toggle="tab" data-bs-target="#about" type="button"
-                role="tab" aria-controls="about" aria-selected="false"><i class="bi bi-code-slash"></i>&ensp;About</a>
-                
-                <a class="nav-link ms-auto" id="logout-link" href="/logout" style="display: none;">
-                    <i class="bi bi-box-arrow-right"></i>&ensp;Logout
-                </a>
-            </nav>
-        </div>
 
         <div id="progress_bar_container_bulk" class="progress-wrapper">
             <div class="d-flex justify-content-between small text-muted">
@@ -157,7 +160,7 @@
             <div class="tab-pane fade show active pb-5" id="settings" role="tabpanel" aria-labelledby="settings-tab" tabindex="0">
                 <form id="config_form" class="needs-validation" novalidate>
                     <!-- Sub-Tabs Navigation -->
-                    <div class="nav-tabs-wrapper mb-4">
+                    <div class="nav-tabs-wrapper">
                         <nav class="nav nav-tabs nav-tabs-scrollable" id="settingsSubTabs" role="tablist">
                             <button class="nav-link active" id="subtab-general-tab" data-bs-toggle="pill" data-bs-target="#subtab-general" type="button" role="tab">
                                 <i class="bi bi-gear me-1"></i>&ensp;General
@@ -301,7 +304,7 @@
                                                 <label for="kometa_auto_run" class="form-check-label">Run Kometa on new or updated <span class="text-nowrap">assets
                                                     &nbsp;<i onclick="event.preventDefault(); event.stopPropagation();" class="bi bi-info-circle" data-bs-toggle="tooltip"
                                                     data-bs-title="Automatically runs Kometa to update artwork for the media items for which asssets have been newly downloaded or replaced. 
-                                                    Requires Kometa 2.5.5 or later running as a docker container in the same host system as Artwork Uploader." data-bs-custom-class="wide-tooltip"></i></span></label>
+                                                    Requires Kometa 2.5.5 or later running as a docker container in the same host system as Artwork Curator." data-bs-custom-class="wide-tooltip"></i></span></label>
                                             </div>                                            
                                             <div id="kometa_auto_run_warning" class="alert alert-warning mt-3 mb-0 alert-dismissible fade show d-none" role="alert">
                                                 <i class="bi bi-info-circle"></i>&ensp;<span id="kometa_auto_run_message">The Kometa config path is not defined in <span class="text-nowrap"><code>docker-compose.yml</code></span> file</span>.
@@ -419,7 +422,7 @@
                                             <label for="plex_local_assets" class="form-check-label">Save as Plex local media <span class="text-nowrap">assets
                                                 &nbsp;<i onclick="event.preventDefault(); event.stopPropagation();" class="bi bi-info-circle"
                                                 data-bs-toggle="tooltip" data-bs-title="Saves artwork as <a href='https://support.plex.tv/articles/200220677-local-media-assets-movies/' target='_blank'>Plex local media assets</a> alongside your media files instead of applying it directly to your
-                                                Plex server. Requires Artwork Uploader to have access to your media folders. It may require defining path mappings if Artwork Uploader and 
+                                                Plex server. Requires Artwork Curator to have access to your media folders. It may require defining path mappings if Artwork Curator and 
                                                 Plex see paths differently. This mode is mutually exclusive with saving to Kometa asset directory and does not support Kometa overlays."
                                                 data-bs-custom-class="wide-tooltip"></i></span></label>
                                         </div>
@@ -500,9 +503,9 @@
                                                     &nbsp;<i onclick="event.preventDefault(); event.stopPropagation();" class="bi bi-info-circle" data-bs-toggle="tooltip" data-bs-html="true"
                                                     data-bs-title="Used to construct the callback URI that must be added to the OIDC client in the OIDC provider configuration (must use <strong>https</strong>)"></span></i></span></label>
                                                 <input type="url" id="external_url" name="external_url" class="form-control" required
-                                                    placeholder="https://artwork-uploader.example.com"
+                                                    placeholder="https://artwork-curator.example.com"
                                                     pattern="https:\/\/([a-zA-Z0-9\-]+(\.[a-zA-Z0-9\-]+)*|(\d{1,3}(\.\d{1,3}){3}))(:\d+)?(\/.*)?"
-                                                    title="Please enter a valid URL (e.g., https://artwork-uploader.example.com)"
+                                                    title="Please enter a valid URL (e.g., https://artwork-curator.example.com)"
                                                     spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off">
                                                 <div class="invalid-feedback">
                                                     Please provide a valid external HTTPS URL
@@ -609,13 +612,31 @@
                                         </div>
                                     </div>
                                 </div>
-                                <!-- MediUX Card -->
+                                <!-- Mediux Card -->
                                 <div class="col-xl-7 col-xxl-6 mb-0">
                                     <div class="p-3 border rounded-4 shadow-sm">
                                         <h5 class="mb-3">
-                                            <i class="bi bi-card-image"></i>&ensp;MediUX&thinsp;
+                                            <i class="bi bi-card-image"></i>&ensp;Mediux&thinsp;
                                             <a href="https://mediux.io" target="_blank" rel="noopener noreferrer"><i class="bi bi-link-45deg"></i></a>
                                         </h5>
+
+                                        <!-- Mediux quality setting -->
+                                        <div class="mb-2"><strong>Quality Settings</strong></div>
+                                        <div class="d-flex flex-wrap align-items-center gap-y-2 mb-3">
+                                            <div class="form-check form-switch filter-toggle-item m-0">
+                                                <input class="form-check-input" type="checkbox" value="mediux_original_quality" id="mediux_original_quality"/>
+                                                <label for="mediux_original_quality" class="form-check-label text-nowrap">Original <span class="text-nowrap">quality
+                                                        &nbsp;<i onclick="event.preventDefault(); event.stopPropagation();" class="bi bi-info-circle" data-bs-toggle="tooltip"
+                                                        data-bs-title="Fetches original assets if checked, or their lower quality JPEG alternatives otherwise."></i></span></label>
+                                            </div>
+                                            <div class="form-check form-switch filter-toggle-item m-0">
+                                                <input class="form-check-input" type="checkbox" value="mediux_quality_fallback" id="mediux_quality_fallback"/>
+                                                <label for="mediux_quality_fallback" class="form-check-label text-nowrap">JPEG <span class="text-nowrap">fallback
+                                                        &nbsp;<i onclick="event.preventDefault(); event.stopPropagation();" class="bi bi-info-circle" data-bs-toggle="tooltip"
+                                                        data-bs-title="In direct Plex upload or Kometa asset directory mode, if any original asset is larger than Plex's 10 MB API upload size limit,
+                                                         fall back to the lower quality JPEG alternative for that asset. If unchecked, some assets may fail to apply to Plex."></i></span></label>
+                                            </div>
+                                        </div>
 
                                         <!-- TV Shows -->
                                         <div class="mb-2"><strong>TV Shows</strong></div>
@@ -653,6 +674,10 @@
                                             <div class="form-check form-switch filter-toggle-item m-0">
                                                 <input class="form-check-input" type="checkbox" value="square_art" id="m_filter-square_art"/>
                                                 <label for="m_filter-square_art" class="form-check-label text-nowrap">Square art</label>
+                                            </div>
+                                            <div class="form-check form-switch filter-toggle-item m-0">
+                                                <input class="form-check-input" type="checkbox" value="clear_logo" id="m_filter-clear_logo"/>
+                                                <label for="m_filter-clear_logo" class="form-check-label text-nowrap">Clear logo</label>
                                             </div>
                                             <div class="form-check form-switch filter-toggle-item m-0">
                                                 <input class="form-check-input" type="checkbox" value="collection_poster" id="m_filter-collection_poster"/>
@@ -900,7 +925,7 @@
                                     <div class="form-check mb-0 ps-0 d-flex align-items-center">
                                         <!-- Default bulk file checkbox using Bootstrap icons -->
                                         <input type="checkbox" id="default_bulk_file" class="d-none">
-                                        <a title="Default file will be loaded when Artwork Uploader starts" class="bulk-btn d-flex align-items-center"><i id="default_bulk_file_icon" class="bi bi-check-circle h4 mb-0" role="button"></i></a>
+                                        <a title="Default file will be loaded when Artwork Curator starts" class="bulk-btn d-flex align-items-center"><i id="default_bulk_file_icon" class="bi bi-check-circle h4 mb-0" role="button"></i></a>
                                         <label class="d-none d-sm-block form-check-label mb-0 ms-2" for="default_bulk_file">Default</label>
                                     </div>
                                 </div>
@@ -1077,12 +1102,12 @@
                         <div class="mb-3 col-md-4 col-lg-3">
                             <div class="p-3 border rounded-4 shadow-sm">
                                 <label for="year" class="form-label h5"><i class="bi bi-calendar3"></i>&ensp;Plex <span class="text-nowrap h5">Year
-                                &nbsp;<i onclick="event.preventDefault(); event.stopPropagation();" class="bi bi-info-circle" data-bs-toggle="tooltip" data-bs-title="Use this if the year in Plex is different to that on MediUX or TPDb"></i></span></label>
+                                &nbsp;<i onclick="event.preventDefault(); event.stopPropagation();" class="bi bi-info-circle" data-bs-toggle="tooltip" data-bs-title="Use this if the year in Plex is different to that on Mediux or TPDb"></i></span></label>
                                 <input type="text" id="year" name="year" class="form-control"
                                     value=""
                                     placeholder="e.g. 1978 or 2023"
                                     pattern="^(19|20)\d{2}$"
-                                    title="Use this if the year in Plex is different to that on MediUX or TPDb">
+                                    title="Use this if the year in Plex is different to that on Mediux or TPDb">
                                 <div class="invalid-feedback">Please use a valid year (1900-2099).</div>
                             </div>
                         </div>
@@ -1191,6 +1216,10 @@
                                             <label for="filter-square_art" class="form-check-label text-nowrap">Square art</label>
                                         </div>
                                         <div class="form-check form-switch filter-toggle-item m-0">
+                                            <input class="form-check-input" type="checkbox" checked value="clear_logo" id="filter-clear_logo"/>
+                                            <label for="filter-clear_logo" class="form-check-label text-nowrap">Clear logo</label>
+                                        </div>
+                                        <div class="form-check form-switch filter-toggle-item m-0">
                                             <input class="form-check-input" type="checkbox" checked value="collection_poster" id="filter-collection_poster"/>
                                             <label for="filter-collection_poster" class="form-check-label text-nowrap">Collection poster</label>
                                         </div>
@@ -1256,7 +1285,7 @@
                 </div>
                 <div class="row mb-0 shadow-sm rounded-4" id="drop-area">
                     <p><i class="bi bi-1-square"></i>&ensp;Check any options or customize filters.</p>
-                    <p><i class="bi bi-2-square"></i>&ensp;Drop a ZIP file from ThePosterDB.com or MediUX.pro here - or click to select one.</p>
+                    <p><i class="bi bi-2-square"></i>&ensp;Drop a ZIP file from ThePosterDB.com or Mediux.pro here - or click to select one.</p>
                     <p><i class="bi bi-3-square"></i>&ensp;The app will try to determine whether the artwork is for a TV show or a movie / collection or if it contains a mix of assets.</p>
                 </div>
                 <div id="progress-container" class="row mt-3 mb-3" style="display:none">
@@ -1281,12 +1310,12 @@
                         <div class="mb-3 col-md-4 col-lg-3">
                             <div class="p-3 border mt-0 rounded-4 shadow-sm">
                                     <label for="plex_year" class="form-label h5"><i class="bi bi-calendar3"></i>&ensp;Plex <span class="text-nowrap h5">Year
-                                    &nbsp;<i onclick="event.preventDefault(); event.stopPropagation();" class="bi bi-info-circle" data-bs-toggle="tooltip" data-bs-title="Use this if the year in Plex is different to that on MediUX or TPDb"></i></span></label>
+                                    &nbsp;<i onclick="event.preventDefault(); event.stopPropagation();" class="bi bi-info-circle" data-bs-toggle="tooltip" data-bs-title="Use this if the year in Plex is different to that on Mediux or TPDb"></i></span></label>
                                     <input type="text" id="plex_year" name="plex_year" class="form-control"
                                         value=""
                                         placeholder="e.g. 1978 or 2023"
                                         pattern="^(19|20)\d{2}$"
-                                        title="Use this if the year in Plex is different to that on MediUX or TPDb">
+                                        title="Use this if the year in Plex is different to that on Mediux or TPDb">
                                     <div class="invalid-feedback">Please use a valid year (1900-2099).</div>
                             </div>
                         </div>
@@ -1366,6 +1395,10 @@
                                     <div class="form-check form-switch filter-toggle-item m-0">
                                         <input class="form-check-input" type="checkbox" checked value="square_art" id="upload-filter-square_art"/>
                                         <label for="upload-filter-square_art" class="form-check-label text-nowrap">Square art</label>
+                                    </div>
+                                    <div class="form-check form-switch filter-toggle-item m-0">
+                                        <input class="form-check-input" type="checkbox" checked value="clear_logo" id="upload-filter-clear_logo"/>
+                                        <label for="upload-filter-clear_logo" class="form-check-label text-nowrap">Clear logo</label>
                                     </div>
                                     <div class="form-check form-switch filter-toggle-item m-0">
                                         <input class="form-check-input" type="checkbox" checked value="collection_poster" id="upload-filter-collection_poster"/>
@@ -1487,7 +1520,7 @@
                                     <div><i class="bi bi-cloud-arrow-up me-1"></i> Upload</div>
                                     <div><i class="bi bi-broadcast-pin me-1"></i> Webhook</div>
                                     <div><i class="bi bi-palette me-1"></i> Kometa</div>
-
+                                    
                                     <div class="fw-bold text-muted mt-2">URL Type</div>
                                     <div><i class="bi bi-brush me-1"></i> Set</div>
                                     <div><i class="bi bi-file-image me-1"></i> Poster</div>
@@ -1500,6 +1533,11 @@
                                     <div><i class="bi bi-code-square me-1"></i> CLI</div>
                                     <div><i class="bi bi-film me-1"></i> Radarr</div>
                                     <div><i class="bi bi-tv me-1"></i> Sonarr</div>
+                                    <div><i class="bi bi-journal-text me-1"></i> Bulk import</div>
+                                    <div><i class="bi bi-arrow-repeat me-1"></i> Scrape</div>
+                                    <div><i class="bi bi-cloud-arrow-up me-1"></i> Upload</div>
+                                    <div><i class="bi bi-broadcast-pin me-1"></i> Webhook</div>
+                                    <div><i class="bi bi-stack me-1"></i> Multiple</div>
                                     <div><i class="bi bi-robot me-1"></i> Automatic</div>
 
                                     <div class="fw-bold text-muted mt-2">Outcome</div>
@@ -1627,13 +1665,13 @@
                 <div class="row">
                     <div class="col">
                         <div class="p-3 border rounded-4 shadow-sm">
-                            <h5 class="mb-3"><i class="bi bi-code-slash"></i>&ensp;About Artwork Uploader for Plex</h5>
+                            <h5 class="mb-3"><i class="bi bi-code-slash"></i>&ensp;About Artwork Curator</h5>
                             <div class="col">
                                 <p>Version: <span id="app_version"></span></p> <!-- &ensp;<span class="badge rounded-pill text-bg-primary" id="check-update-btn" role="button">CHECK FOR UPDATES</span></p> -->
-                                <p>Artwork Uploader for Plex is an open-source application written in Python and designed to simplify the process of managing artwork for your Plex media server. 
+                                <p>Artwork Curator is an open-source application written in Python and designed to simplify the process of managing artwork for your Plex media server. 
                                     Whether you're looking to enhance your movie posters, TV show covers, episode title cards or collection artwork, 
                                     this tool provides an easy-to-use interface to streamline the process.</p>
-                                <p><i class="bi bi-github"></i>&ensp;Find the source code and report any issues on <a href="https://github.com/mscodemonkey/artwork-uploader-plex" target="_blank">GitHub</a></p>
+                                <p><i class="bi bi-github"></i>&ensp;Find the source code and report any issues on <a href="https://github.com/nakedroboticcore/artwork-curator" target="_blank">GitHub</a></p>
                                 <p><i class="bi bi-arrow-through-heart"></i>&ensp;Like what you see? Give us a star on our GitHub page!</p>
                                 <div class="form-check form-switch">
                                     <input class="form-check-input" type="checkbox" id="debug-mode"/>

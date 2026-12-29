@@ -1,6 +1,6 @@
 # Technical Information for Contributors
 
-This document provides technical details about the Artwork Uploader for Plex architecture, codebase structure, and contribution guidelines for developers.
+This document provides technical details about the Artwork Curator architecture, codebase structure, and contribution guidelines for developers.
 
 ## Table of Contents
 1. [Architecture Overview](#architecture-overview)
@@ -26,7 +26,7 @@ The application follows a layered architecture pattern to separate concerns and 
                  │
 ┌────────────────▼────────────────────────┐
 │      Main Application Layer             │
-│       artwork_uploader.py               │
+│       artwork_curator.py               │
 │  (UI callbacks, orchestration)          │
 └────────────────┬────────────────────────┘
                  │
@@ -59,8 +59,8 @@ The application follows a layered architecture pattern to separate concerns and 
 ## Project Structure
 
 ```
-artwork-uploader-plex/
-├── artwork_uploader.py          # Entry point: CLI parsing, orchestration, scrape/bulk/schedule flows (~1200 lines)
+artwork-curator/
+├── artwork_curator.py          # Entry point: CLI parsing, orchestration, scrape/bulk/schedule flows (~1200 lines)
 ├── web_routes.py                # Flask routes and Socket.IO handlers (~1400 lines)
 ├── logging_config.py            # Rotating file + console logging setup
 ├── bump_version.py              # Version bump and git tag helper
@@ -138,7 +138,7 @@ artwork-uploader-plex/
 
 ### Key Metrics
 
-- **Main file**: ~1200 lines (artwork_uploader.py)
+- **Main file**: ~1200 lines (artwork_curator.py)
 - **Web layer**: ~1400 lines (web_routes.py)
 - **Service layer**: ~2000 lines across 11 modules
 - **Flask surface**: 8 HTTP routes + 27 Socket.IO handlers
@@ -287,6 +287,7 @@ class SchedulerService:
 
     def add_schedule(self, sched: BulkSchedule, callback: Callable[[str], None]) -> str
     def remove_schedule(self, job_id: str) -> bool
+    def put_back_schedule(self, job_id: str, job: schedule.Job, meta: Dict) -> None
     def rename_file(self, old_name: str, new_name: str) -> None
     def clear_all_schedules(self) -> None
     def get_jobs_for_file(self, filename: str) -> List[str]
@@ -724,7 +725,7 @@ source .venv/bin/activate  # macOS/Linux
 .venv\Scripts\activate     # Windows
 
 # Start the application
-python artwork_uploader.py
+python artwork_curator.py
 
 # Verify web UI loads at http://localhost:4567
 ```
@@ -733,7 +734,7 @@ python artwork_uploader.py
 
 ```bash
 # Start in background
-.venv/bin/python artwork_uploader.py &
+.venv/bin/python artwork_curator.py &
 
 # Wait a few seconds
 sleep 3
@@ -775,8 +776,8 @@ We welcome contributions! Here's how to get started:
 1. **Fork the repository** on GitHub
 2. **Clone your fork**:
    ```bash
-   git clone https://github.com/YOUR_USERNAME/artwork-uploader-plex.git
-   cd artwork-uploader-plex
+   git clone https://github.com/YOUR_USERNAME/artwork-curator.git
+   cd artwork-curator
    ```
 3. **Create a virtual environment**:
    ```bash
@@ -902,8 +903,8 @@ Here are some areas where contributions would be particularly valuable:
 
 1. **Clone the repository**:
    ```bash
-   git clone https://github.com/mscodemonkey/artwork-uploader-plex.git
-   cd artwork-uploader-plex
+   git clone https://github.com/nakedroboticcore/artwork-curator.git
+   cd artwork-curator
    ```
 
 2. **Create virtual environment**:
@@ -929,7 +930,7 @@ Here are some areas where contributions would be particularly valuable:
 
 5. **Run the application**:
    ```bash
-   python artwork_uploader.py
+   python artwork_curator.py
    ```
 
 6. **Access the web UI**:
@@ -973,7 +974,7 @@ The dev tooling is pinned in `requirements-dev.txt`:
    ]
    ```
 
-3. Use in `artwork_uploader.py`:
+3. Use in `artwork_curator.py`:
    ```python
    from services import MyNewService
 
@@ -1056,8 +1057,8 @@ def my_function(param: str) -> str:
 
 ## Questions or Issues?
 
-- **GitHub Issues**: https://github.com/mscodemonkey/artwork-uploader-plex/issues
+- **GitHub Issues**: https://github.com/nakedroboticcore/artwork-curator/issues
 - **Discussions**: Use GitHub Discussions for questions and ideas
 - **Pull Requests**: Submit PRs for bug fixes and features
 
-Thank you for contributing to Artwork Uploader for Plex!
+Thank you for contributing to Artwork Curator!

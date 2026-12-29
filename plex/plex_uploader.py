@@ -87,6 +87,8 @@ class PlexUploader:
                     upload_call = lambda: self.upload_target.uploadArt(filepath = image)
                 elif self.artwork_id == ArtworkIDPrefix.SQUARE_ART.value:
                     upload_call = lambda: self.upload_target.uploadSquareArt(filepath = image)
+                elif self.artwork_id == ArtworkIDPrefix.CLEAR_LOGO.value:
+                    upload_call = lambda: self.upload_target.uploadLogo(filepath = image)
                 else:
                     upload_call = lambda: self.upload_target.uploadPoster(filepath = image)
 
@@ -128,8 +130,13 @@ class PlexUploader:
         return existing_artwork
 
     def artwork_field_is_locked(self) -> bool:
-        # Backgrounds lock the art field, square art locks squareArt, all poster types lock thumb
-        locked_field = "art" if self.artwork_id == ArtworkIDPrefix.BACKGROUND.value else "squareArt" if self.artwork_id == ArtworkIDPrefix.SQUARE_ART.value else "thumb"
+        # Backgrounds lock the art field, square art locks squareArt, logo logs clearLogo all poster types lock thumb
+        field_map = {
+            ArtworkIDPrefix.BACKGROUND.value: "art",
+            ArtworkIDPrefix.SQUARE_ART.value: "squareArt",
+            ArtworkIDPrefix.CLEAR_LOGO.value: "clearLogo",
+        }
+        locked_field = field_map.get(self.artwork_id, "thumb")
         for field in self.upload_target.fields:
             if field.name == locked_field and field.locked:
                 return True

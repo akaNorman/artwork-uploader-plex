@@ -16,7 +16,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 import core.globals as globals
-from artwork_uploader import process_bulk_import_from_ui, request_scrape_stop
+from artwork_curator import process_bulk_import_from_ui, request_scrape_stop
 from models.instance import Instance
 from models.options import Options
 from scrapers.theposterdb_scraper import ThePosterDBScraper
@@ -138,7 +138,7 @@ def test_cancelled_bulk_run_reports_stopped_not_success(tmp_path, monkeypatch):
     tells the truth about a run the user actually stopped.
     """
     history = RunHistory(str(tmp_path / "run_history.json"))
-    monkeypatch.setattr("artwork_uploader.RunHistory", lambda: history)
+    monkeypatch.setattr("artwork_curator.RunHistory", lambda: history)
 
     try:
         globals.cancel_scrape = True
@@ -161,12 +161,12 @@ def test_cancelled_bulk_run_reports_stopped_not_success(tmp_path, monkeypatch):
             messages["notification"] = message
 
         with (
-            patch("artwork_uploader.scrape_and_upload") as mock_scrape_and_upload,
-            patch("artwork_uploader.update_log", side_effect=fake_update_log),
-            patch("artwork_uploader.update_status", side_effect=fake_update_status),
-            patch("artwork_uploader.send_notification", side_effect=fake_send_notification),
-            patch("artwork_uploader.notify_web") as mock_notify_web,
-            patch("artwork_uploader.debug_me"),
+            patch("artwork_curator.scrape_and_upload") as mock_scrape_and_upload,
+            patch("artwork_curator.update_log", side_effect=fake_update_log),
+            patch("artwork_curator.update_status", side_effect=fake_update_status),
+            patch("artwork_curator.send_notification", side_effect=fake_send_notification),
+            patch("artwork_curator.notify_web") as mock_notify_web,
+            patch("artwork_curator.debug_me"),
         ):
             process_bulk_import_from_ui(instance, parsed_urls, "test_bulk.txt", schedule_id=SCHEDULE_ID)
 

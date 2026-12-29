@@ -1,5 +1,5 @@
-import requests, plexapi.exceptions, xml.etree.ElementTree, re
-from typing import Optional, List, Tuple, Union, Literal
+import functools, requests, plexapi.exceptions, threading, xml.etree.ElementTree, re
+from typing import Callable, Optional, List, Tuple, Union, Literal
 from core import globals
 from core.enums import MediaType
 from core.constants import DEFAULT_PLEX_CONNECT_TIMEOUT
@@ -14,6 +14,15 @@ from utils.utils import get_path_parts
 from core.config import Config
 from plex.library_index import PlexLibraryIndex
 
+def _one_attempt_at_a_time(method: Callable) -> Callable:
+    """Makes a method wait while another thread is resolving the libraries."""
+    @functools.wraps(method)
+    def waiting(self, *args, **kwargs):
+        with self._resolving:
+            return method(self, *args, **kwargs)
+    return waiting
+
+
 class PlexConnector:
 
     def __init__(self, base_url: Optional[str] = None, token: Optional[str] = None) -> None:
@@ -24,6 +33,17 @@ class PlexConnector:
         self.movie_libraries: List[MovieSection] = []
         self.options: Options = Options()
         self._index: PlexLibraryIndex = PlexLibraryIndex(self.movie_libraries, self.tv_libraries)
+        # What each list above was resolved for, or None when the last attempt at it fell short
+        self._tv_held_for: Optional[Tuple] = self._request(base_url, token, [])
+        self._movies_held_for: Optional[Tuple] = self._request(base_url, token, [])
+        self._resolving = threading.RLock()
+        # The server and token behind the connection and behind each list
+        self._connected_to: Optional[Tuple] = None
+        self._tv_come_from: Optional[Tuple] = None
+        self._movies_come_from: Optional[Tuple] = None
+        # How many attempts by ensure_libraries have ended, and what the last one asked for
+        self._attempts = 0
+        self._last_attempt: Optional[Tuple] = None
 
     def set_options(self, options: Options) -> None:
         self.options = options
@@ -31,22 +51,59 @@ class PlexConnector:
     def _initialize_index(self):
         self._index._initialize_index(self.movie_libraries, self.tv_libraries)
 
+    @staticmethod
+    def _request(base_url: Optional[str], token: Optional[str], libraries: Union[str, List[str]]) -> Tuple:
+        """What a library list is resolved for: the server, the token and the library names."""
+        names = [libraries] if libraries and isinstance(libraries, str) else libraries
+        # Sorted into a new list, because a settings save sorts the configured names in place
+        return base_url, token, sorted(names or [])
+
+    @classmethod
+    def _everything_configured(cls, config: Config) -> Tuple:
+        return (cls._request(config.base_url, config.token, config.tv_library),
+                cls._request(config.base_url, config.token, config.movie_library))
+
+    @_one_attempt_at_a_time
+    def holds_configured_libraries(self, config: Config) -> bool:
+        """
+        Checks whether the last attempt resolved everything the configuration asks for: its
+        server address, its token and every library name.
+        """
+        return (self._tv_held_for, self._movies_held_for) == self._everything_configured(config)
+
+    @_one_attempt_at_a_time
     def reconnect(self, updated_config: Config) -> None:
-        self.plex = None
+        """
+        Connects to the configured server and resolves its libraries.
+
+        A failure raises. The libraries already held stay in use with their connection, unless the
+        server or the token changed: a run must not write to a server the settings no longer name.
+        """
         self.base_url = updated_config.base_url
         self.token = updated_config.token
+        self._tv_held_for = None
+        self._movies_held_for = None
+        same_server = self._connected_to == (self.base_url, self.token)
 
+        # plexapi reads the library list once per connection, so only a new one sees a library
+        # that was added or renamed since
         try:
-            self.connect()
-            self.set_tv_libraries(updated_config.tv_library)
-            self.set_movie_libraries(updated_config.movie_library)
+            self.connect(fresh=True)
         except PlexConnectorException:
+            if not same_server:
+                self.plex = None
+                self.tv_libraries = []
+                self.movie_libraries = []
             raise
-        except Exception:
-            raise
+        try:
+            self.set_tv_libraries(updated_config.tv_library)
+        finally:
+            # A TV library that is missing must not cost a run its films
+            self.set_movie_libraries(updated_config.movie_library)
 
-    def connect(self) -> None:
-        if not self.plex:
+    def connect(self, fresh: bool = False) -> None:
+        """Connects to the Plex server if there is no connection yet, or always when fresh is set."""
+        if fresh or not self.plex:
             if not self.base_url or not self.token:
                 raise PlexConnectorException("Invalid Plex token or base URL. Please provide valid values in config.json or via the GUI.")
 
@@ -54,78 +111,136 @@ class PlexConnector:
 
             try:
                 self.plex = PlexServer(self.base_url, self.token, timeout=timeout)  # Also governs the timeout for uploads, which reuse this connection
+                self._connected_to = (self.base_url, self.token)
 
             except requests.exceptions.Timeout as e:
                 # Handle timeout errors specifically
-                self.plex = None
                 raise PlexConnectorException(
                     f'Connection to Plex server at {self.base_url} timed out after {timeout} seconds. Please check that the server is running and accessible.',
                     f"Plex connection timeout: {str(e)}")
 
             except requests.exceptions.RequestException as e:
                 # Handle network-related errors (e.g., unable to reach the server)
-                self.plex = None
                 raise PlexConnectorException(
                     f'Unable to connect to Plex server at {self.base_url}. Please check the "base_url" in config.json and ensure the server is accessible.',
                     f"Unable to connect to Plex server: {str(e)}")
 
             except plexapi.exceptions.Unauthorized as e:
                 # Handle authentication-related errors (e.g., invalid token)
-                self.plex = None
-                raise PlexConnectorException(f'Invalid Plex token "{self.token}" -  please check the "token" in config.json or provide one.', f"Invalid Plex token: {str(e)}")
+                raise PlexConnectorException('Invalid Plex token. Please check the "token" in config.json or provide one.', f"Invalid Plex token: {str(e)}")
 
             except xml.etree.ElementTree.ParseError as e:
                 # Handle XML parsing errors (e.g., invalid XML response from Plex)
-                self.plex = None
                 raise PlexConnectorException('Received invalid XML from Plex server. Check server connection.', f"Received invalid XML from Plex server: {str(e)}")
 
             except Exception as e:
                 # Handle any other unexpected errors
-                self.plex = None
                 raise PlexConnectorException(f"Unexpected error: {str(e)}", f"Unexpected error: {str(e)}")
 
 
+    def _resolve_libraries(self, kind: str, setting: str, names: List[str],
+                           held: List) -> Tuple[List, Optional[PlexConnectorException]]:
+        """
+        Looks up each library name on Plex.
+
+        Args:
+            kind: What to call the libraries in an error, "TV" or "movie"
+            setting: The config.json key the names come from
+            names: The library names to look up
+            held: Libraries to fall back on by name when Plex does not answer
+
+        Returns:
+            The libraries, and the first error or None. A wrong name does not stop the names after it.
+        """
+        held_by_name = {library.title.strip().lower(): library for library in held}
+        resolved = []
+        failure = None
+        answering = True
+        for name in names:
+            error = None
+            if answering:
+                try:
+                    resolved.append(self.plex.library.section(name))
+                    continue
+                except plexapi.exceptions.NotFound:
+                    error = LibraryNotFound(
+                        f'{kind[0].upper()}{kind[1:]} library named "{name}" not found. Please check the "{setting}" in config.json or provide one.',
+                        f'{kind[0].upper()}{kind[1:]} library named "{name}" not found.')
+                except Exception as e:
+                    # Start-up carries on past this error only, so a raw timeout would stop the app
+                    error = PlexConnectorException(
+                        f'Unable to read the {kind} library "{name}" from the Plex server at {self.base_url}. Please check that the server is running and accessible.',
+                        f'Unable to read the {kind} library "{name}": {str(e)}')
+                    error.__cause__ = e
+                    # Asking for the rest would cost a full timeout each
+                    answering = False
+            failure = failure or error
+            # A library Plex no longer has is not kept, because reading it fails every lookup
+            if not answering and str(name).strip().lower() in held_by_name:
+                resolved.append(held_by_name[str(name).strip().lower()])
+        return resolved, failure
+
+    @_one_attempt_at_a_time
     def set_tv_libraries(self, tv_libraries: Union[str, List[str]]) -> List[ShowSection]:
+        """
+        Resolves the TV libraries by name. Raises if any name failed, after setting the rest.
+
+        Args:
+            tv_libraries: One library name or a list of them
+        """
 
         if not self.plex:
             self.connect()
 
-        if isinstance(tv_libraries, str):
+        if not tv_libraries:
+            tv_libraries = []
+        elif isinstance(tv_libraries, str):
             tv_libraries = [tv_libraries]
         elif not isinstance(tv_libraries, list):
             raise PlexConnectorException("tv_libraries must be either a string or a list")
+        # A settings save can sort the configured names in place while this loop is waiting on Plex
+        tv_libraries = list(tv_libraries)
 
-        self.tv_libraries = []
-        for tv_library in tv_libraries:
-            try:
-                plex_tv = self.plex.library.section(tv_library)
-                self.tv_libraries.append(plex_tv)
-            except plexapi.exceptions.NotFound:
-                raise LibraryNotFound(
-                    f'TV library named "{tv_library}" not found. Please check the "tv_library" in config.json or provide one.',
-                    f'TV library named "{tv_library}" not found.')
+        self._tv_held_for = None
+        held = self.tv_libraries if self._tv_come_from == self._connected_to else []
+        # Assigned once, because a run on another thread reads this list
+        self.tv_libraries, failure = self._resolve_libraries("TV", "tv_library", tv_libraries, held)
+        self._tv_come_from = self._connected_to
+        if failure:
+            raise failure
+        self._tv_held_for = self._request(self.base_url, self.token, tv_libraries)
         debug_me(f"The following TV libraries have been set: {[library.title for library in self.tv_libraries]}")
         return self.tv_libraries
 
+    @_one_attempt_at_a_time
     def set_movie_libraries(self, movie_libraries: Union[str, List[str]]) -> List[MovieSection]:
+        """
+        Resolves the movie libraries by name. Raises if any name failed, after setting the rest.
+
+        Args:
+            movie_libraries: One library name or a list of them
+        """
 
         if not self.plex:
             self.connect()
 
-        if isinstance(movie_libraries, str):
+        if not movie_libraries:
+            movie_libraries = []
+        elif isinstance(movie_libraries, str):
             movie_libraries = [movie_libraries]
         elif not isinstance(movie_libraries, list):
             raise PlexConnectorException("movie_libraries must be either a string or a list")
+        # A settings save can sort the configured names in place while this loop is waiting on Plex
+        movie_libraries = list(movie_libraries)
 
-        self.movie_libraries = []
-        for movie_library in movie_libraries:
-            try:
-                plex_movies = self.plex.library.section(movie_library)
-                self.movie_libraries.append(plex_movies)
-            except plexapi.exceptions.NotFound:
-                raise LibraryNotFound(
-                    f'Movie library named "{movie_library}" not found. Please check the "movie_library" in config.json or provide one.',
-                    f'Movie library named "{movie_library}" not found')
+        self._movies_held_for = None
+        held = self.movie_libraries if self._movies_come_from == self._connected_to else []
+        # Assigned once, because a run on another thread reads this list
+        self.movie_libraries, failure = self._resolve_libraries("movie", "movie_library", movie_libraries, held)
+        self._movies_come_from = self._connected_to
+        if failure:
+            raise failure
+        self._movies_held_for = self._request(self.base_url, self.token, movie_libraries)
         debug_me(f"The following movie libraries have been set: {[library.title for library in self.movie_libraries]}")
         return self.movie_libraries
 
@@ -142,35 +257,38 @@ class PlexConnector:
 
     def ensure_libraries(self, config: Optional[Config] = None) -> bool:
         """
-        Resolves the configured libraries if none are held, so that a run recovers from a Plex
-        that was unreachable at start-up instead of needing the app restarted.
+        Resolves the configured libraries again if any are missing, so that a run recovers from a
+        Plex that was unreachable at start-up or on a settings save instead of needing the app
+        restarted. A failed attempt keeps the libraries already held.
 
         An empty library list matches nothing, and it looks exactly like a library that doesn't
         hold the title, so a run made on one finds nothing, raises nothing and reports success.
 
         Args:
-            config: Where to read the library names from. Defaults to the loaded config.
+            config: Where to read the server and the library names from. Defaults to the loaded config.
 
         Returns:
             True if at least one library is set by the time this returns. Never raises, so the
             caller decides what an empty result means.
         """
-        if self.has_libraries():
-            return True
-
         config = config if config is not None else globals.config
         if config is None:
-            return False
+            return self.has_libraries()
 
-        try:
-            self.set_tv_libraries(config.tv_library)
-        except Exception as e:
-            debug_me(f"Could not resolve the TV libraries: {e}")
-
-        try:
-            self.set_movie_libraries(config.movie_library)
-        except Exception as e:
-            debug_me(f"Could not resolve the movie libraries: {e}")
+        attempts = self._attempts
+        with self._resolving:
+            try:
+                # An attempt that ended while this run waited has just asked Plex the same thing
+                just_tried = (self._attempts != attempts
+                              and self._last_attempt == self._everything_configured(config))
+                if not just_tried and not self.holds_configured_libraries(config):
+                    self._last_attempt = self._everything_configured(config)
+                    try:
+                        self.reconnect(config)
+                    finally:
+                        self._attempts += 1
+            except Exception as e:
+                debug_me(f"Could not resolve every configured Plex library: {e}")
 
         return self.has_libraries()
 
@@ -294,7 +412,11 @@ class PlexConnector:
                 if any(holds(tuple(get_path_parts(part.file)))
                        for media in item.media for part in media.parts if part.file)]
 
-    def movie_or_show(self, title:str, year:Optional[int] = None) -> Tuple[Optional[str], Optional[int], Optional[str], Optional[int]]:
+    def movie_or_show(
+        self, title:str,
+        year:Optional[int] = None,
+        kind: Literal[MediaType.TV_SHOW, MediaType.MOVIE] = None
+    ) -> Tuple[Optional[str], Optional[int], Optional[str], Optional[int]]:
         """
         Looks up a title in the Plex libraries.
 
@@ -323,7 +445,7 @@ class PlexConnector:
             debug_me(f"Error building Plex lookup index: {str(e)}")
             return "Error", None, None, None
 
-        status, match = self._index.lookup(title, year)
+        status, match = self._index.lookup(title, year, kind=kind)
         if status == "matched":
             media_type = match.get("type")
             tmdb_id = match.get("tmdb_id")

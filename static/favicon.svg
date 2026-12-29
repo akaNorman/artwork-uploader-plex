@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-    <title>Artwork Uploader for Plex</title>
+    <title>Artwork Curator</title>
     <!-- The simplified mark, for wherever the icon is drawn small. A browser tab
          renders an SVG favicon at 16 pixels, and at that size the perforations of
          the full mark merge into the frame and the arrow disappears. The .ico

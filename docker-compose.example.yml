@@ -1,17 +1,17 @@
 services:
-  artwork_uploader:
-    image: ghcr.io/mscodemonkey/artwork-uploader:latest
-    container_name: artwork-uploader
+  artwork_curator:
+    image: ghcr.io/nakedroboticcore/artwork-curator:latest
+    container_name: artwork-curator
     ports:
       - "4567:4567"
     volumes:
       # REQUIRED: The following bind mounts are required for general operation
-      - ./bulk_imports:/artwork-uploader/bulk_imports:rw
-      - ./config:/artwork-uploader/config:rw
-      - ./logs:/artwork-uploader/logs:rw
+      - ./bulk_imports:/artwork-curator/bulk_imports:rw
+      - ./config:/artwork-curator/config:rw
+      - ./logs:/artwork-curator/logs:rw
 
       # OPTIONAL: Media paths (required for Plex local media assets mode)
-      # Artwork Uploader must have access to all media folders assigned to Plex libraries
+      # Artwork Curator must have access to all media folders assigned to Plex libraries
       # where local assets would potentially need to be saved. The host paths must be the 
       # actual paths at the host level, and the container path names are arbitrary, but they
       # will be used if path mappings need to be defined.
@@ -27,11 +27,10 @@ services:
       # OPTIONAL: Kometa settings
       - <HOST_PATH_TO_KOMETA_ASSET_DIRECTORY>:/assets:rw # Required to save assets to your Kometa asset directory
       - <HOST_TEMP_PATH>:/temp:rw # Optional, only for testing with a temp dir
-      - <HOST_PATH_TO_KOMETA_CONFIF_FILE>:/kometa_config:rw # Required for automatic Kometa updates when assets are downloaded or updated
+      - <HOST_PATH_TO_KOMETA_CONFIG_FILE>:/kometa_config:rw # Required for automatic Kometa updates when assets are downloaded or updated
       - /var/run/docker.sock:/var/run/docker.sock:ro # Required for automatic Kometa updates when assets are downloaded or updated
     environment:
       - TZ=Europe/London
-      - RUNNING_IN_DOCKER=1
       - DOCKER_HOST=tcp://socket-proxy:2375 # Optional, if using a socket proxy instead of mounting the docker socket directly
     restart: unless-stopped
 

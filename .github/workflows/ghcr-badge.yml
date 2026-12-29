@@ -16,7 +16,7 @@ jobs:
       - name: Fetch GHCR pull count
         id: fetch
         run: |
-          HTML=$(curl -sL "https://github.com/mscodemonkey/artwork-uploader-plex/pkgs/container/artwork-uploader" | tr '\n' ' ')
+          HTML=$(curl -sL "https://github.com/NakedRoboticCore/artwork-curator/pkgs/container/artwork-curator" | tr '\n' ' ')
           PULLS=$(echo "$HTML" | grep -oP 'Total downloads</span>\s*<h3[^>]*>\K[^<]+' | xargs)
           if [ -z "$PULLS" ]; then
             PULLS="unknown"

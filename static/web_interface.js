@@ -136,6 +136,18 @@ const runNowLabel = document.getElementById("run_now_label");
 const runNowCheckbox = document.getElementById("run_now_checkbox");
 const bulkFileSwitcher = document.getElementById("switch_bulk_file");
 
+const appHeader = document.querySelector('.sticky-app-header');
+if (appHeader) {
+    const updateHeaderOffset = () => {
+        document.documentElement.style.setProperty(
+            '--app-header-height',
+            `${appHeader.offsetHeight}px`
+        );
+    };
+    new ResizeObserver(updateHeaderOffset).observe(appHeader);
+    updateHeaderOffset();
+}
+
 // Event listeners
 document.addEventListener("DOMContentLoaded", function () {
     updateLog("📍 New session started with ID: " + instanceId)
@@ -529,6 +541,11 @@ function getScrapeState() {
     socket.emit("get_scrape_state", { instance_id: instanceId })
 }
 function scrapeState(running, type) {
+        
+    const scrapeOptions = document.querySelectorAll('input[id^="option-"]');
+    const scrapeFilters = document.querySelectorAll('input[id^="filter-"]');
+    const uploadOptions = document.querySelectorAll('input[id^="upload-option-"]');
+    const uploadFilters = document.querySelectorAll('input[id^="upload-filter-"]');
 
     let cancelBtnId = ""
     let tabId = ""
@@ -538,13 +555,30 @@ function scrapeState(running, type) {
         tabId = "bulk-import-tab";
         btnId = "bulk_button";
     } else if (type == "scrape") {
+        scrapeOptions.forEach(checkbox => {
+            checkbox.disabled = running;
+        });
+        scrapeFilters.forEach(checkbox => {
+            checkbox.disabled = running;
+        });
+        disableElement(["year", "scrape_url", "scraper-filters-global"], running);
+
         cancelBtnId = "scrape-cancel";
         tabId = "scraper-tab";
         btnId = "scrape_button";
     } else if (type == "upload") {
+        uploadOptions.forEach(checkbox => {
+            checkbox.disabled = running;
+        });
+        uploadFilters.forEach(checkbox => {
+            checkbox.disabled = running;
+        })
+        disableElement(["plex_year", "plex_title", "upload-filters-global"], running);
+
         cancelBtnId = "upload-cancel";
         tabId = "uploader-tab";
     }
+
     const cancelBtnElement = document.getElementById(cancelBtnId);
     const tabElement = document.getElementById(tabId).querySelector("i");
     const btnElement = document.getElementById(btnId);
@@ -553,10 +587,10 @@ function scrapeState(running, type) {
     cancelBtnElement.classList.toggle("d-none", !running);
 
     // Shows or hides the spinner on the appropriate tab
-    // and disables or enables the file drop area
+    // and disables or enables the file drop area and the scrape and bulk buttons
+    disableElement(["scrape_button", "bulk_button"], running);
+    dropArea.classList.toggle("disabled", running);
     if (running) {
-        disableElement(["scrape_url", "scrape_button", "bulk_button"], true);
-        dropArea.classList.add("disabled");
 
         if (!tabElement.dataset.originalIcon) {
             tabElement.dataset.originalIcon = tabElement.className;
@@ -569,8 +603,6 @@ function scrapeState(running, type) {
             btnElement.querySelector("i").className = "spinner-border spinner-border-sm";
         }
     } else {
-        disableElement(["scrape_url", "scrape_button", "bulk_button"], false);
-        dropArea.classList.remove("disabled");
 
         tabElement.className = tabElement.dataset.originalIcon || "bi bi-gear";
         if (btnElement) {
@@ -707,11 +739,8 @@ function toggleDockerWarning() {
 }
 socket.on("docker_detected", (data) => {
     const dockerWarning = document.getElementById("docker_warning");
-    const kometaBase = document.getElementById("kometa_base");
-    const tempDir = document.getElementById("temp_dir");
     const saveToKometaCheckbox = document.getElementById("save_to_kometa");
     const kometaAutoRunCheckbox = document.getElementById("kometa_auto_run");
-    const kometaAutoRunWarning = document.getElementById("kometa_auto_run_warning");
     const optionTemp = document.getElementById("option-temp");
     const uploadOptionTemp = document.getElementById("upload-option-temp");
     
@@ -776,22 +805,28 @@ function applyKometaAutoRunAvailability() {
     const saveToKometa = document.getElementById("save_to_kometa").checked;
     const kometaAutoRunWarning = document.getElementById("kometa_auto_run_warning");
     const kometaAutoRunMessage = document.getElementById("kometa_auto_run_message");
-    const dockerWarning = document.getElementById("docker_warning");
+    const dockerWarningCustom = document.getElementById("docker_warning")?.querySelector("custom");
     autoRunCheckbox.disabled = dockerKometaConfigPathMissing || dockerSocketMissing;
 
     if (dockerKometaConfigPathMissing) {
         autoRunCheckbox.checked = false;
         kometaAutoRunMessage.innerHTML = "The Kometa config path is not defined in <span class='text-nowrap'><code>docker-compose.yml</code></span> file"
         kometaAutoRunWarning.classList.toggle("d-none", !saveToKometa);
-        dockerWarning.querySelector("custom").innerHTML = "asset and temp directories are hardcoded inside the container to <code>/assets</code> and <code>/temp</code> respectively"
+        if (dockerWarningCustom) {
+            dockerWarningCustom.innerHTML = "asset and temp directories are hardcoded inside the container to <code>/assets</code> and <code>/temp</code> respectively"
+        }
     } else if (dockerSocketMissing) {
         autoRunCheckbox.checked = false;
-        kometaAutoRunMessage.innerHTML = "Artwork Uploader cannot communicate with the host's Docker socket"
+        kometaAutoRunMessage.innerHTML = "Artwork Curator cannot communicate with the host's Docker socket"
         kometaAutoRunWarning.classList.toggle("d-none", !saveToKometa);
-        dockerWarning.querySelector("custom").innerHTML = "asset and temp directories are hardcoded inside the container to <code>/assets</code> and <code>/temp</code> respectively"
+        if (dockerWarningCustom) {
+            dockerWarningCustom.innerHTML = "asset and temp directories are hardcoded inside the container to <code>/assets</code> and <code>/temp</code> respectively"
+        }
     } else {
         kometaAutoRunWarning.classList.add("d-none");
-        dockerWarning.querySelector("custom").innerHTML = "asset, temp and config directories are hardcoded inside the container to <code>/assets</code>, <code>/temp</code> and <code>/kometa_config</code> respectively"
+        if (dockerWarningCustom) {
+            dockerWarningCustom.innerHTML = "asset, temp and config directories are hardcoded inside the container to <code>/assets</code>, <code>/temp</code> and <code>/kometa_config</code> respectively"
+        }
     }
 
     toggleKometaAutoRunSettings();
@@ -968,7 +1003,7 @@ function updateStatus(message, color = "info", sticky = false, spinner = false, 
     }
     
     // Update the message and color
-    messageEl.innerHTML = message;
+    messageEl.textContent = message;
 
     // If the passed color is not valid, default to 'info'
     const bootstrapColors = ['primary', 'secondary', 'success', 'danger', 'warning', 'info', 'light', 'dark'];
@@ -1056,7 +1091,7 @@ function updateLog(message, color = null) {
     // until the browser runs out of memory.
     const entry = document.createElement("div");
     entry.className = "log_message";
-    entry.innerHTML = message;
+    entry.textContent = message;
     statusElement.prepend(entry);
 
     const MAX_LOG_LINES = 500;
@@ -1381,6 +1416,10 @@ function getCurrentConfigForm() {
     current_form.mediux_filters = Array.from(document.querySelectorAll('[id^="m_filter-"]:checked'))
         .map(checkbox => checkbox.value);
 
+    // Get Mediux quality settings
+    current_form.mediux_original_quality = document.getElementById("mediux_original_quality").checked;
+    current_form.mediux_quality_fallback = document.getElementById("mediux_quality_fallback").checked;
+
     // Get selected tpdb filters
     current_form.tpdb_filters = Array.from(document.querySelectorAll('[id^="p_filter-"]:checked'))
         .map(checkbox => checkbox.value);
@@ -1663,6 +1702,9 @@ function updateConfigUI(config) {
             checkbox.checked = config.mediux_filters.includes(checkbox.value);
         });
     }
+    document.getElementById("mediux_original_quality").checked = config.mediux_original_quality;
+    document.getElementById("mediux_quality_fallback").checked = config.mediux_quality_fallback;
+    toggleMediuxQuality();
     
     if (Array.isArray(config.tpdb_filters)) {
         document.querySelectorAll('[id^="p_filter-"]').forEach(checkbox => {
@@ -2017,6 +2059,33 @@ function loadBulkFileList() {
     });
 }
 
+/* Send user to Bulk Import tab with a specific file open */
+
+function openBulkImportFile(filename) {
+    if (!filename || !bulkFileSwitcher) return;
+
+    const optionExists = Array.from(bulkFileSwitcher.options).some(
+        (opt) => !opt.disabled && opt.value === filename
+    );
+
+    if (!optionExists) {
+        updateStatus(`Bulk import file '${filename}' not found`, "warning", false, false, "exclamation-triangle");
+        return;
+    }
+
+    const bulkTab = document.querySelector("#myTab a[data-bs-target='#bulk-import'], #bulk-import-tab");
+    if (bulkTab) {
+        bootstrap.Tab.getOrCreateInstance(bulkTab).show();
+    }
+
+    if (bulkFileSwitcher.value !== filename) {
+        bulkFileSwitcher.value = filename;
+        bulkFileSwitcher.dispatchEvent(new Event("change"));
+    } else if (currentBulkImport !== filename) {
+        loadBulkFile(filename);
+    }
+}
+
 /* Loading the run history */
 
 const RUN_HISTORY_OUTCOME_LABELS = {
@@ -2049,6 +2118,11 @@ const RUN_HISTORY_TRIGGER_LABELS = {
     cli: "Command line",
     radarr: "Radarr",
     sonarr: "Sonarr",
+    bulk: "Bulk import",
+    scrape: "Scrape",
+    upload: "Upload",
+    webhook: "Webhook",
+    multiple: "Multiple",
     automatic: "Automatic"
 };
 
@@ -2058,6 +2132,11 @@ const RUN_HISTORY_TRIGGER_ICONS = {
     cli: "code-square",
     radarr: "film",
     sonarr: "tv",
+    bulk: "journal-text",
+    scrape: "arrow-repeat",
+    upload: "cloud-arrow-up",
+    webhook: "broadcast-pin",
+    multiple: "stack",
     automatic: "robot"
 }
 
@@ -2096,6 +2175,93 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     });
 });
+
+// The delete control that sits beside a run label.
+function runDeleteIcon(run) {
+    const icon = document.createElement("i");
+    icon.className = "bi bi-trash3 inline-run-btn text-danger cursor-pointer";
+    icon.style.cursor = "pointer";
+    icon.style.fontSize = "0.8rem";
+    icon.title = "Delete run";
+    icon.addEventListener("click", () => deleteRun(run.started_at, run.label_text));
+    return icon;
+}
+
+// The label cell of a run history row. The label is a bulk file name or a scrape URL, so it
+// goes on the page through textContent, title and href only, never as markup. label_kind,
+// label_text and the url_ parts come from load_run_history.
+function runLabelCell(run) {
+    const label = run.label_text || "";
+
+    if (run.label_kind === "url") {
+        const fragment = document.createDocumentFragment();
+        const link = document.createElement("a");
+        if (label.startsWith("https://")) {
+            link.href = label;
+        }
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.className = "text-decoration-none text-reset";
+        link.title = label;
+        link.textContent = run.url_source;
+
+        const typeIcon = document.createElement("i");
+        typeIcon.className = `bi bi-${run.url_type_icon}`;
+        typeIcon.title = run.url_type_label;
+        link.append(" ", typeIcon, " ");
+
+        const id = document.createElement("span");
+        id.className = "input-monospace";
+        id.style.fontSize = "0.8rem";
+        id.textContent = run.url_id;
+        link.appendChild(id);
+
+        fragment.append(link, " ", runDeleteIcon(run));
+        return fragment;
+    }
+
+    if (run.label_kind === "url_error") {
+        const error = document.createElement("i");
+        error.className = "bi bi-x-octagon text-danger";
+        error.title = label;
+        error.textContent = "\u00a0Error parsing URL";
+        return error;
+    }
+
+    const span = document.createElement("span");
+    span.className = "text-nowrap";
+
+    if (run.label_kind === "bulk_import") {
+        const link = document.createElement("a");
+        link.href = "#";
+        link.className = "text-decoration-none text-reset";
+        link.title = label;
+        link.textContent = "Bulk Import";
+        link.addEventListener("click", (event) => {
+            event.preventDefault();
+            openBulkImportFile(label);
+        });
+        span.append(link, " ", runDeleteIcon(run));
+        return span;
+    }
+
+    // A Kometa run, or any other label, shows as plain text
+    if (run.label_kind) {
+        span.textContent = label;
+        span.append(" ", runDeleteIcon(run));
+    }
+    return span;
+}
+
+// The outcome cell of a run history row, which opens the log for the run.
+function runOutcomeCell(run, outcome) {
+    const icon = document.createElement("i");
+    icon.className = `bi bi-${outcome.icon} cursor-pointer inline-run-btn`;
+    icon.style.cursor = "pointer";
+    icon.title = outcome.text;
+    icon.addEventListener("click", () => showLogsforRun(run.log_file, run.label));
+    return icon;
+}
 
 function loadRunHistory() {
 
@@ -2141,18 +2307,13 @@ function loadRunHistory() {
             const triggerLabel = RUN_HISTORY_TRIGGER_LABELS[run.trigger] || "unknown";
             const typeIcon = RUN_HISTORY_TYPE_ICONS[run.run_type] || "question-circle";
             const typeLabel = RUN_HISTORY_TYPE_LABELS[run.run_type] || "unknown";
-            const logFileName = run.log_file
-            const escapeJsAttr = (str) => String(str ?? '')
-                .replace(/\\/g, '\\\\')
-                .replace(/'/g, "\\'")
-                .replace(/"/g, '&quot;');
 
             const cells = [
                 `<span title="${run.started_at}">${formatDateTime(run.started_at)}</span>`, // Started time
                 `<i class="bi bi-${typeIcon}" title="${typeLabel}"></i>`, // Type
-                run.html_label, // Label
+                runLabelCell(run), // Label
                 `<i class="bi bi-${triggerIcon}" title="${triggerLabel}"></i>`, // Trigger
-                `<i class="bi bi-${outcome.icon} cursor-pointer inline-run-btn" style="cursor: pointer;" title="${outcome.text}" onclick="showLogsforRun('${escapeJsAttr(logFileName)}', '${escapeJsAttr(run.label)}')"></i>`, // Outcome
+                runOutcomeCell(run, outcome), // Outcome
                 `<span class="text-monospace">${run.assets_processed}</span>`, // Processed assets
                 `<span class="text-monospace">${run.success_count}</span>`, // Updated assets
                 `<span class="text-monospace">${run.cached_count}</span>`, // Cached assets
@@ -2165,7 +2326,11 @@ function loadRunHistory() {
             const centeredIndexes = [1, 3, 4, 5, 6, 7, 8, 9, 10];
             cells.forEach((value, index) => {
                 const cell = document.createElement("td");
-                cell.innerHTML = value;
+                if (value instanceof Node) {
+                    cell.appendChild(value);
+                } else {
+                    cell.innerHTML = value;
+                }
                 if (index === 4) { cell.className = `text-${outcome.iconColor}`; }
                 if (centeredIndexes.includes(index)) {
                     cell.classList.add("text-center");
@@ -2294,12 +2459,24 @@ function clearHistory() {
                 if (data.remaining_logs.length > 0) {
                     modalMessage.innerHTML += `<br>The following log files could not be deleted:<br>`;
                     modalDialog.classList.add("modal-lg");
-                    let logTable = '<table class="table"><thead><tr><th class="fw-bold">Log File</th><th class="fw-bold">Reason</th></tr></thead><tbody>';
+                    const logTable = document.createElement("table");
+                    logTable.className = "table";
+                    logTable.innerHTML = '<thead><tr><th class="fw-bold">Log File</th><th class="fw-bold">Reason</th></tr></thead>';
+                    const logRows = document.createElement("tbody");
+                    // A log file name carries the run label, so a bulk file name with a tag in it reaches here.
                     data.remaining_logs.forEach(log => {
-                        logTable += `<tr><td class="text-monospace" style="font-size: 0.95rem;">${log.file_name}</td><td>${log.reason}</td></tr>`;
+                        const row = document.createElement("tr");
+                        const fileCell = document.createElement("td");
+                        fileCell.className = "text-monospace";
+                        fileCell.style.fontSize = "0.95rem";
+                        fileCell.textContent = log.file_name;
+                        const reasonCell = document.createElement("td");
+                        reasonCell.textContent = log.reason;
+                        row.append(fileCell, reasonCell);
+                        logRows.appendChild(row);
                     });
-                    logTable += '</tbody>';
-                    modalMessage.innerHTML += logTable;
+                    logTable.appendChild(logRows);
+                    modalMessage.appendChild(logTable);
                 }                
             }
         });
@@ -2438,7 +2615,7 @@ function filterLogContent(logContent, logFilterToggles=null) {
     if (!logContent) return;
 
     function isValidLine(line) {
-        const assetRegex = /\b(Poster|Season|Specials|Movie|Show|Square|Error|Background|not processed)\b/i;
+        const assetRegex = /\b(Poster|Season|Specials|Movie|Show|Square|Error|Clear logo|Background|not processed)\b/i;
         return assetRegex.test(line);
     }
 
@@ -3051,8 +3228,25 @@ dropArea.addEventListener("click", () => {
 
 function uploadFile(file) {
 
+    // Collect checked input fields with ids starting with "upload-option-"
+    // as soon as the upload begins
+    let options = [];
+    document.querySelectorAll('[id^="upload-option-"]:checked').forEach(checkbox => {
+        options.push(checkbox.value);
+    });   
+    
+    // Collect checked checkboxes with ids starting with "upload-filter-"
+    let filters = [];
+    if (!document.getElementById("upload-filters-global").checked) {
+        document.querySelectorAll('[id^=upload-filter-]:checked').forEach(checkbox => {
+            filters.push(checkbox.value);
+        });
+    }
+    
+    const plex_year = document.getElementById("plex_year").value;
+    const plex_title = document.getElementById("plex_title").value;
+    
     const reader = new FileReader();
-
     let offset = 0;
     let isAborted = false;
 
@@ -3078,23 +3272,6 @@ function uploadFile(file) {
 
             if (offset >= arrayBuffer.byteLength) {
                 console.log("All chunks sent, emitting upload_complete event.");
-
-                // Collect checked input fields with ids starting with "upload-option-"
-                let options = [];
-                document.querySelectorAll('[id^="upload-option-"]:checked').forEach(checkbox => {
-                    options.push(checkbox.value);
-                });   
-                
-                // Collect checked checkboxes with ids starting with "upload-filter-"
-                let filters = [];
-                if (!document.getElementById("upload-filters-global").checked) {
-                    document.querySelectorAll('[id^=upload-filter-]:checked').forEach(checkbox => {
-                        filters.push(checkbox.value);
-                    });
-                }
-
-                const plex_year = document.getElementById("plex_year").value;
-                const plex_title = document.getElementById("plex_title").value;
 
                 socket.emit("upload_complete", {
                     instance_id: instanceId,
@@ -3164,7 +3341,9 @@ socket.on("upload_complete", function (data) {
     let editingScheduleLastRun = null;
     let editingScheduleLastRunStatus = null;
 
+    // The time and the interval are stored as typed, so each goes on the page as text.
     function describeSchedule(s) {
+        const description = document.createDocumentFragment();
         let text = "";
         if (s.time) {
             text = `Daily at ${s.time}`;
@@ -3172,13 +3351,17 @@ socket.on("upload_complete", function (data) {
             const unit = s.interval_value === 1 ? s.interval_unit.replace(/s$/, "") : s.interval_unit;
             text = `Every ${s.interval_value} ${unit}`;
         }
+        description.append(text);
 
         if (s.next_run) {
             let status_badge = ""
             const formattedNextRun = formatDateTime(s.next_run);
             const formattedLastRun = formatDateTime(s.last_run)
             if (formattedNextRun){
-                text = `${text} <span class="badge text-body-secondary bg-body-tertiary border ms-2 fw-normal fs-7">${formattedNextRun}</span>`;
+                const nextRunBadge = document.createElement("span");
+                nextRunBadge.className = "badge text-body-secondary bg-body-tertiary border ms-2 fw-normal fs-7";
+                nextRunBadge.textContent = formattedNextRun;
+                description.append(" ", nextRunBadge);
             }
             if (s.last_run_status) {
                 const outcome = RUN_HISTORY_OUTCOME_LABELS[s.last_run_status]
@@ -3189,11 +3372,13 @@ socket.on("upload_complete", function (data) {
                     ? "bi bi-question-circle-fill"
                     : `bi bi-${outcome?.icon || "bi bi-question-circle-fill"}`;
                 const titleText = outcome ? `${outcome.text} (${formattedLastRun})` : "Never run";
-                const status_badge = `<i class="text-${colorClass} ${iconClass} ms-2 align-middle" title="${titleText}"></i>`;
-                text = `${text}${status_badge}`
+                const status_badge = document.createElement("i");
+                status_badge.className = `text-${colorClass} ${iconClass} ms-2 align-middle`;
+                status_badge.title = titleText;
+                description.append(status_badge);
             }
         }
-        return text;
+        return description;
     }
 
     function getSchedulesForFile(fileName) {
@@ -3361,6 +3546,7 @@ socket.on("upload_complete", function (data) {
                         time: data.time,
                         interval_value: data.interval_value,
                         interval_unit: data.interval_unit,
+                        last_run: data.last_run,
                         next_run: data.next_run,
                         last_run_status: data.last_run_status
                     });
@@ -3451,7 +3637,7 @@ socket.on("upload_complete", function (data) {
             if (isLast) item.classList.add("mb-2", "rounded-bottom");
 
             const label = document.createElement("span");
-            label.innerHTML = describeSchedule(s);
+            label.appendChild(describeSchedule(s));
             label.setAttribute("role", "button");
             label.addEventListener("click", () => {
                 if (s.id != editingScheduleId) {
@@ -3852,6 +4038,7 @@ function togglePathMappings() {
 
     toggleKometaLabels();
     togglePlexOptions();
+    toggleMediuxQuality();
     
     pathMappings.classList.toggle("d-none", !plexLocalAssets.checked)
 }
@@ -3925,7 +4112,7 @@ function createPathMappingRow(e, plexPath = "", appPath = "") {
         heading.innerHTML = `
         <div class="path-mappings-heading mt-0 d-flex justify-content-between align-items-center me-4">
             <small class="form-text text-muted w-100">Plex Path</small>
-            <small class="form-text text-muted w-100">Artwork Uploader Path</small>
+            <small class="form-text text-muted w-100">Artwork Curator Path</small>
         </div>
         `;
         container.appendChild(heading);
@@ -3934,7 +4121,6 @@ function createPathMappingRow(e, plexPath = "", appPath = "") {
     row.innerHTML = `
         <div id="path_mappings_row_${rowId}" class="path-mappings-row d-flex justify-content-between gap-2 align-items-top mb-3">
             <input id="plex_path_${rowId}"
-                value="${plexPath || ''}"
                 type="text"
                 class="form-control plex-path-input"
                 spellcheck="false"
@@ -3946,7 +4132,6 @@ function createPathMappingRow(e, plexPath = "", appPath = "") {
                 data-lpignore="true"
                 data-dashlane-ignore="true">
             <input id="app_path_${rowId}"
-                value="${appPath || ''}"
                 type="text"
                 class="form-control app-path-input"
                 spellcheck="false"
@@ -3985,6 +4170,11 @@ function createPathMappingRow(e, plexPath = "", appPath = "") {
     document.querySelectorAll(".inline-remove-btn").forEach(btn => {
         btn.addEventListener("click", removePathMappingRow);
     })
+
+    // Assign as properties, not interpolated into innerHTML: a quote in a
+    // path would truncate the attribute and store the cut path on next save.
+    row.querySelector(".plex-path-input").value = plexPath;
+    row.querySelector(".app-path-input").value = appPath;
 
     toggleConfigButtons();
 }
@@ -4204,17 +4394,49 @@ function toggleKometaAutoRunSettings() {
     const autoRunSettings = document.getElementById("auto_run_settings");
     const configDir = document.getElementById("kometa_config_path");
     const containerName = document.getElementById("kometa_container_name");
-    const dockerWarning = document.getElementById("docker_warning");
+    const dockerWarningCustom = document.getElementById("docker_warning")?.querySelector("custom");
 
     if (autoRun) {
         autoRunSettings.classList.remove("d-none");
         configDir.required = true;
         containerName.required = true;
-        dockerWarning.querySelector("custom").innerHTML = "asset, temp and config directories are hardcoded inside the container to <code>/assets</code>, <code>/temp</code> and <code>/kometa_config</code> respectively"
+        if (dockerWarningCustom) {
+            dockerWarningCustom.innerHTML = "asset, temp and config directories are hardcoded inside the container to <code>/assets</code>, <code>/temp</code> and <code>/kometa_config</code> respectively"
+        }
     } else {
         autoRunSettings.classList.add("d-none");
         configDir.required = false;
         containerName.required = false;
-        dockerWarning.querySelector("custom").innerHTML = "asset and temp directories are hardcoded inside the container to <code>/assets</code> and <code>/temp</code> respectively"
+        if (dockerWarningCustom) {
+            dockerWarningCustom.innerHTML = "asset and temp directories are hardcoded inside the container to <code>/assets</code> and <code>/temp</code> respectively"
+        }
+    }
+}
+
+// Add event listener for Mediux original quality checkbox
+document.getElementById("mediux_original_quality").addEventListener("change", toggleMediuxQuality)
+
+function toggleMediuxQuality() {
+    const originalQuality = document.getElementById("mediux_original_quality").checked;
+    const plexLocalAssets = document.getElementById("plex_local_assets").checked;
+    const qualityFallbackToggle = document.getElementById("mediux_quality_fallback");
+
+    if (!originalQuality) {
+        qualityFallbackToggle.checked = false;
+        qualityFallbackToggle.disabled = true;
+    } else {
+        qualityFallbackToggle.disabled = false;
+    }
+
+    if (plexLocalAssets) {
+        qualityFallbackToggle.disabled = true;
+        if (originalQuality) {
+            qualityFallbackToggle.checked = false;
+        }
+    } else {
+        qualityFallbackToggle.disabled = false;
+        if (originalQuality) {
+            qualityFallbackToggle.checked = true;
+        }
     }
 }

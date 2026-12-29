@@ -291,8 +291,10 @@ class ThePosterDBScraper:
 
                 if season == "Cover":
                     file_type = FileType.SHOW_COVER.value
+                    episode = None
                 else:
                     file_type = FileType.SEASON_COVER.value
+                    episode = "Cover"
 
                 if self.catalog is not None:
                     self.catalog.append({
@@ -302,7 +304,7 @@ class ThePosterDBScraper:
                         "season": season if isinstance(season, int) else None,
                         "media_type": file_type,
                         "author": self.author,
-                        "url": f"{TPDB_API_ASSETS_URL}/{poster_id}"
+                        "url": f"{TPDB_API_ASSETS_URL}/{poster_id}",
                     })
                     
                 if (self.options.has_no_filters() and file_type in self.config.tpdb_filters) or self.options.has_filter(file_type):
@@ -314,9 +316,9 @@ class ThePosterDBScraper:
                         self.tv_artwork.setdefault(show_key, []).append({
                             "url": poster_url,
                             "season": season,
-                            "episode": None,
-                            "id":poster_id,
-                            "file_type": file_type
+                            "episode": episode,
+                            "id": poster_id,
+                            "file_type": file_type,
                         })
                     else:
                         self.exclusions += 1
@@ -342,17 +344,17 @@ class ThePosterDBScraper:
                         "title": title,
                         "year": year,
                         "season": None,
-                        "media_type": "movie_poster",
+                        "media_type": FileType.MOVIE_POSTER.value,
                         "author": self.author,
-                        "url": f"{TPDB_API_ASSETS_URL}/{poster_id}"
+                        "url": f"{TPDB_API_ASSETS_URL}/{poster_id}",
                     })
-                if (self.options.has_no_filters() and "movie_poster" in self.config.tpdb_filters) or self.options.has_filter("movie_poster"):
+                if (self.options.has_no_filters() and FileType.MOVIE_POSTER.value in self.config.tpdb_filters) or self.options.has_filter(FileType.MOVIE_POSTER.value):
                     if not self.options.is_excluded(poster_id):
                         self.callbacks.debug(f"{i+1}. ✅ Including movie poster for '{title} ({year})'.")
                         self.movie_artwork.setdefault(movie_key, []).append({
                             "url": poster_url,
                             "id":poster_id,
-                            "file_type": FileType.MOVIE_POSTER.value
+                            "file_type": FileType.MOVIE_POSTER.value,
                         })
                     else:
                         self.exclusions += 1
@@ -614,7 +616,7 @@ class ThePosterDBScraper:
                         self.tv_artwork.setdefault(cached_show_key, []).append({
                             "url": poster_url,
                             "season": season,
-                            "episode": None,
+                            "episode": "Cover" if media_type == FileType.SEASON_COVER.value else None,
                             "id": poster_id,
                             "file_type": file_type
                         })

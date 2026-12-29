@@ -14,6 +14,20 @@
     margin-top: 1rem;
 }
 
+/* Keep main header above the secondary bar */
+.sticky-app-header {
+    z-index: 1020;
+}
+
+/* Pin the Settings sub-tabs directly below the main header */
+#settings .nav-tabs-wrapper {
+    position: sticky;
+    top: calc(var(--app-header-height, 0px) + 0.75rem);
+    z-index: 1019;
+    background-color: var(--bs-body-bg);
+    box-shadow: 0 -0.75rem 0 0 var(--bs-body-bg);
+}
+
 h1 {
     font-weight: 400;
     letter-spacing: -1px;
@@ -912,7 +926,7 @@ Theme Switcher Dropdown Icons (Fix dark mode SVG fills)
 
 /* Fixed minimum column width for toggle alignment */
 .filter-toggle-item {
-    min-width: 11rem; /* ~176px - keeps switches perfectly aligned in columns */
+    min-width: 12rem; /* ~176px - keeps switches perfectly aligned in columns */
     flex-shrink: 0;
 }
 

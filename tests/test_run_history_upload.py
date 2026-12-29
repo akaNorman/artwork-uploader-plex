@@ -11,7 +11,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 import core.globals as globals
-from artwork_uploader import process_uploaded_artwork
+from artwork_curator import process_uploaded_artwork
 from models.instance import Instance
 from services.run_history import RunHistory
 from core.enums import RunType, RunTrigger, RunOutcome
@@ -29,7 +29,7 @@ TRIGGER_MANUAL = RunTrigger.MANUAL.value
 @pytest.fixture
 def history(tmp_path, monkeypatch):
     real_history = RunHistory(str(tmp_path / "run_history.json"))
-    monkeypatch.setattr("artwork_uploader.RunHistory", lambda: real_history)
+    monkeypatch.setattr("artwork_curator.RunHistory", lambda: real_history)
     return real_history
 
 
@@ -67,10 +67,10 @@ def _upload(instance_mode="cli", title="A Set"):
 @pytest.mark.unit
 def test_an_upload_is_recorded_with_its_counters(history):
     with (
-        patch("artwork_uploader.ArtworkProcessor", _processor(assets=4, success=3, locked=1)),
-        patch("artwork_uploader.notify_web"),
-        patch("artwork_uploader.update_status"),
-        patch("artwork_uploader.update_log"),
+        patch("artwork_curator.ArtworkProcessor", _processor(assets=4, success=3, locked=1)),
+        patch("artwork_curator.notify_web"),
+        patch("artwork_curator.update_status"),
+        patch("artwork_curator.update_log"),
     ):
         _upload()
 
@@ -89,10 +89,10 @@ def test_an_upload_is_recorded_with_its_counters(history):
 @pytest.mark.unit
 def test_an_upload_with_failed_assets_is_recorded_as_partial(history):
     with (
-        patch("artwork_uploader.ArtworkProcessor", _processor(assets=2, success=1, failed=1)),
-        patch("artwork_uploader.notify_web"),
-        patch("artwork_uploader.update_status"),
-        patch("artwork_uploader.update_log"),
+        patch("artwork_curator.ArtworkProcessor", _processor(assets=2, success=1, failed=1)),
+        patch("artwork_curator.notify_web"),
+        patch("artwork_curator.update_status"),
+        patch("artwork_curator.update_log"),
     ):
         _upload()
 
@@ -104,10 +104,10 @@ def test_an_upload_with_failed_assets_is_recorded_as_partial(history):
 @pytest.mark.unit
 def test_an_upload_that_processed_nothing_is_recorded_as_skipped(history):
     with (
-        patch("artwork_uploader.ArtworkProcessor", _processor()),
-        patch("artwork_uploader.notify_web"),
-        patch("artwork_uploader.update_status"),
-        patch("artwork_uploader.update_log"),
+        patch("artwork_curator.ArtworkProcessor", _processor()),
+        patch("artwork_curator.notify_web"),
+        patch("artwork_curator.update_status"),
+        patch("artwork_curator.update_log"),
     ):
         _upload()
 
@@ -125,10 +125,10 @@ def test_a_cancelled_upload_is_recorded_as_stopped(history):
             globals.cancel_scrape = True
 
     with (
-        patch("artwork_uploader.ArtworkProcessor", _CancellingProcessor),
-        patch("artwork_uploader.notify_web"),
-        patch("artwork_uploader.update_status"),
-        patch("artwork_uploader.update_log"),
+        patch("artwork_curator.ArtworkProcessor", _CancellingProcessor),
+        patch("artwork_curator.notify_web"),
+        patch("artwork_curator.update_status"),
+        patch("artwork_curator.update_log"),
     ):
         _upload()
 
@@ -145,10 +145,10 @@ def test_an_upload_that_raised_is_recorded_as_failed(history):
             raise RuntimeError("boom")
 
     with (
-        patch("artwork_uploader.ArtworkProcessor", _ExplodingProcessor),
-        patch("artwork_uploader.notify_web"),
-        patch("artwork_uploader.update_status"),
-        patch("artwork_uploader.update_log"),
+        patch("artwork_curator.ArtworkProcessor", _ExplodingProcessor),
+        patch("artwork_curator.notify_web"),
+        patch("artwork_curator.update_status"),
+        patch("artwork_curator.update_log"),
         pytest.raises(RuntimeError),
     ):
         _upload()
@@ -160,10 +160,10 @@ def test_an_upload_that_raised_is_recorded_as_failed(history):
 def test_an_untitled_zip_still_gets_a_label(history):
     """A ZIP with no title must not land in the table as an empty cell."""
     with (
-        patch("artwork_uploader.ArtworkProcessor", _processor(assets=1, success=1)),
-        patch("artwork_uploader.notify_web"),
-        patch("artwork_uploader.update_status"),
-        patch("artwork_uploader.update_log"),
+        patch("artwork_curator.ArtworkProcessor", _processor(assets=1, success=1)),
+        patch("artwork_curator.notify_web"),
+        patch("artwork_curator.update_status"),
+        patch("artwork_curator.update_log"),
     ):
         _upload(title=None)
 

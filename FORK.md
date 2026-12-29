@@ -1,4 +1,7 @@
-# Ranked mode (fork of mscodemonkey/artwork-uploader-plex)
+# Ranked mode (fork of NakedRoboticCore/artwork-curator)
+
+Upstream was mscodemonkey/artwork-uploader-plex (Artwork Uploader for Plex) up to v1.7.1, then moved to
+NakedRoboticCore/artwork-curator and was renamed Artwork Curator. Updates are merged from there.
 
 This fork adds **ranked mode**: a faster, ranking-aware way to keep Plex in step with a fixed list of
 followed ThePosterDB users. Everything else behaves exactly as upstream.
@@ -96,3 +99,7 @@ everything as new (it will compare against the asset folders again; nothing is l
 
 `.github/workflows/fork-image.yml` builds `ghcr.io/<owner>/artwork-uploader:ranked` on every push to the
 `ranked-mode` branch (after the tests pass), plus a `ranked-<commit>` tag for rolling back.
+
+The image keeps the app in `/artwork-uploader`, where upstream moved it to `/artwork-curator` in v1.7.2, so
+a container set up before the rename keeps its config, bulk_imports and logs mappings unchanged. Keep the
+fork's `WORKDIR` and `VOLUME` lines in the Dockerfile when merging upstream.
