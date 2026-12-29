@@ -70,7 +70,6 @@ class KometaSaver:
                 if os.path.exists(existing_file) and not self.options.force:
                     return f"⏩ {self.description} | {self.artwork_type} skipped (already exists) for {self.library}"
                 elif os.path.exists(existing_file) and self.options.force:
-                    #os.remove(existing_file)
                     replaced_file = True
                     break
         except OSError as e:
@@ -109,9 +108,12 @@ class KometaSaver:
             # A timeout, dropped connection, or 5xx is worth trying again; anything else (a 429,
             # a 404) fails immediately rather than burning the retry budget.
             r, _ = call_with_retry(_fetch, self.retry_attempts, self.retry_backoff)
-            content_type = r.headers.get('Content-Type', '')
-            ext = mimetypes.guess_extension(content_type.split(';')[0])
-            self.dest_file_ext = ext if ext is not None else self.dest_file_ext
+            
+            # Only need to guess the extension from ThePosterDB, the Mediux extension is already obtained from the URL by UploadProcessor
+            if "theposterdb" in url:
+                content_type = r.headers.get('Content-Type', '')
+                ext = mimetypes.guess_extension(content_type.split(';')[0])
+                self.dest_file_ext = ext if ext is not None else self.dest_file_ext
         except requests.exceptions.Timeout as e:
             attempts = getattr(e, "attempts", 1)
             attempts_note = f" after {attempts} attempt(s)" if attempts > 1 else ""

@@ -6,7 +6,7 @@ from models.options import Options
 from models.callbacks import ProcessingCallbacks
 from core.exceptions import ScraperException
 from core.enums import ScraperSource, FileType
-from core.constants import MEDIUX_API_BASE_URL, MEDIUX_IMG_BASE_URL
+from core.constants import MEDIUX_API_BASE_URL, MEDIUX_IMG_BASE_URL, MEDIUX_IMG_JPEG_URL, PLEX_MAX_API_UPLOAD_SIZE
 from models.artwork_types import MovieArtworkDict, TVArtworkDict, CollectionArtworkDict
 from utils.utils import _plural
 
@@ -172,8 +172,17 @@ class MediuxScraper:
         self.callbacks.debug(f"{index}. ✅ Including {file_type.replace('_', ' ')} for {label}.")
         return True
 
-    def _build_asset_url(self, asset: dict) -> str:
-        return f"{MEDIUX_IMG_BASE_URL}/{asset['id']}.{asset['extension']}"
+    def _build_asset_url(self, asset: dict, force_original:bool = False) -> str:
+        original = f"{MEDIUX_IMG_BASE_URL}/{asset['id']}.{asset['extension']}"
+        alternative = f"{MEDIUX_IMG_JPEG_URL}/{asset['id']}.jpg"
+        if force_original:
+            return original
+        if not self.config.mediux_original_quality:
+            return alternative
+        filesize = asset.get("fileSize") or 0
+        if filesize > PLEX_MAX_API_UPLOAD_SIZE and self.config.mediux_quality_fallback and not self.config.plex_local_assets:
+            return alternative
+        return original
 
     def _extract_movie_assets(self, movie: dict, author: Optional[str], next_idx: Callable) -> None:
         tmdb_id = int(movie.get("id")) if movie.get("id") else None
@@ -186,6 +195,7 @@ class MediuxScraper:
             ("poster", FileType.MOVIE_POSTER.value),
             ("backdrop", FileType.BACKGROUND.value),
             ("squareArt", FileType.SQUARE_ART.value),
+            ("logo", FileType.CLEAR_LOGO.value),
         ]
 
         for slot_key, file_type in movie_slots:
@@ -196,10 +206,10 @@ class MediuxScraper:
             image_stub = asset["id"]
             if self._is_included(idx, file_type, image_stub, f"'{title}{year_suffix}'"):
                 self.movie_artwork.setdefault(movie_key, []).append({
-                    "url": self._build_asset_url(asset),
+                    "url": self._build_asset_url(asset, force_original=slot_key=="logo"),
                     "id": image_stub,
                     "file_type": file_type,
-                    "updated": asset.get("updatedAt", "1999-01-01T00:00:00.000Z")
+                    "updated": asset.get("updatedAt", "1999-01-01T00:00:00.000Z"),
                 })
     
     def _process_set(self, set_data: dict) -> None:
@@ -223,12 +233,12 @@ class MediuxScraper:
             year = int(show["year"]) if show.get("year") else None
             year_suffix = f" ({year})" if year else ""
             show_key = (show_name, year, tmdb_id, author, ScraperSource.MEDIUX.value)
-            tv_sq_art = 0
 
             show_slots = [
                 ("poster", FileType.SHOW_COVER.value, "Cover"),
                 ("backdrop", FileType.BACKGROUND.value, "Backdrop"),
-                ("squareArt", FileType.SQUARE_ART.value, None)
+                ("squareArt", FileType.SQUARE_ART.value, "SquareArt"),
+                ("logo", FileType.CLEAR_LOGO.value, "ClearLogo"),
             ]
             for slot_key, file_type, season_label in show_slots:
                 asset = show.get(slot_key)
@@ -238,23 +248,20 @@ class MediuxScraper:
                 image_stub = asset["id"]
                 label = f"'{show_name}{year_suffix}'"
                 if self._is_included(idx, file_type, image_stub, label):
-                    if slot_key == "squareArt":
-                        season_label = f"SquareArt_{tv_sq_art}"
-                        tv_sq_art += 1
                     self.tv_artwork.setdefault(show_key, []).append({
                         "season": season_label,
                         "episode": None,
-                        "url": self._build_asset_url(asset),
+                        "url": self._build_asset_url(asset, force_original=slot_key=="logo"),
                         "id": image_stub,
                         "file_type": file_type,
-                        "updated": asset.get("updatedAt", "1999-01-01T00:00:00.000Z")
+                        "updated": asset.get("updatedAt", "1999-01-01T00:00:00.000Z"),
                     })
 
             for s in show.get("seasons", []):
                 season_num = s.get("seasonNumber")
-                for slot_key, file_type in (
-                    ("poster", FileType.SEASON_COVER.value),
-                    ("backdrop", FileType.BACKGROUND.value)
+                for slot_key, file_type, episode_type in (
+                    ("poster", FileType.SEASON_COVER.value, "Cover"),
+                    ("backdrop", FileType.BACKGROUND.value, "Backdrop")
                 ):
                     asset = s.get(slot_key)
                     if not asset:
@@ -265,7 +272,7 @@ class MediuxScraper:
                     if self._is_included(idx, file_type, image_stub, label, season=season_num):
                         self.tv_artwork.setdefault(show_key, []).append({
                             "season": season_num,
-                            "episode": "Cover" if slot_key == "poster" else None,
+                            "episode": episode_type,
                             "url": self._build_asset_url(asset),
                             "id": image_stub,
                             "file_type": file_type,

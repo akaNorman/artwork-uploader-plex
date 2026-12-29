@@ -1,5 +1,5 @@
 """
-Logging configuration for Artwork Uploader.
+Logging configuration for Artwork Curator.
 
 Provides a centralized logging setup with file rotation and console output.
 """
@@ -16,7 +16,7 @@ def setup_logging(debug: bool = False, log_file: Optional[str] = None) -> loggin
 
     Args:
         debug: If True, set logging level to DEBUG, otherwise INFO
-        log_file: Path to log file. If None, uses default 'logs/artwork_uploader.log'
+        log_file: Path to log file. If None, uses default 'logs/artwork_curator.log'
 
     Returns:
         Configured logger instance for the application
@@ -27,7 +27,7 @@ def setup_logging(debug: bool = False, log_file: Optional[str] = None) -> loggin
         >>> logger.debug("Debug information")
     """
     # Create main application logger
-    logger = logging.getLogger('artwork_uploader')
+    logger = logging.getLogger('artwork_curator')
     logger.setLevel(logging.DEBUG if debug else logging.INFO)
 
     # Remove existing handlers to avoid duplicates
@@ -39,7 +39,7 @@ def setup_logging(debug: bool = False, log_file: Optional[str] = None) -> loggin
 
     # Determine log file path
     if log_file is None:
-        log_file = log_dir / 'artwork_uploader.log'
+        log_file = log_dir / 'artwork_curator.log'
     else:
         log_file = Path(log_file)
 
@@ -86,25 +86,25 @@ def get_logger(name: str) -> logging.Logger:
         >>> logger = get_logger(__name__)
         >>> logger.info("Module loaded")
     """
-    return logging.getLogger(f'artwork_uploader.{name}')
+    return logging.getLogger(f'artwork_curator.{name}')
 
 
 # Convenience function for quick logging without setup
 def log_debug(message: str, module: str = "app") -> None:
     """Quick debug logging without needing a logger instance."""
-    logging.getLogger(f'artwork_uploader.{module}').debug(message)
+    logging.getLogger(f'artwork_curator.{module}').debug(message)
 
 
 def log_info(message: str, module: str = "app") -> None:
     """Quick info logging without needing a logger instance."""
-    logging.getLogger(f'artwork_uploader.{module}').info(message)
+    logging.getLogger(f'artwork_curator.{module}').info(message)
 
 
 def log_warning(message: str, module: str = "app") -> None:
     """Quick warning logging without needing a logger instance."""
-    logging.getLogger(f'artwork_uploader.{module}').warning(message)
+    logging.getLogger(f'artwork_curator.{module}').warning(message)
 
 
 def log_error(message: str, module: str = "app", exc_info: bool = False) -> None:
     """Quick error logging without needing a logger instance."""
-    logging.getLogger(f'artwork_uploader.{module}').error(message, exc_info=exc_info)
+    logging.getLogger(f'artwork_curator.{module}').error(message, exc_info=exc_info)

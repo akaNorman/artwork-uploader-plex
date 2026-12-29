@@ -1,4 +1,4 @@
-import re, time, unicodedata
+import re, threading, time, unicodedata
 from typing import List, Optional, Tuple, Literal, Dict
 from core.enums import MediaType
 from core.constants import PLEX_LIBRARY_INDEX_TIMEOUT
@@ -32,6 +32,8 @@ class PlexLibraryIndex:
         self.last_refresh: Dict[str, float] = {}
         self.index: Dict[str, Dict[str, List[Dict]]] = {}
         self.library_snapshots: Dict[str, Tuple[int, Optional[object], Optional[str]]] = {}
+        # Runs on different threads share one index, so a caller waits here for a running rebuild
+        self._lock = threading.Lock()
         self._initialize_index(movie_libraries, tv_libraries)
 
     def _get_library_snapshot(self, library) -> Tuple[int, Optional[object], Optional[str]]:
@@ -45,7 +47,12 @@ class PlexLibraryIndex:
     def _initialize_index(self, movie_libraries:List, tv_libraries: List) -> None:
         if not movie_libraries and not tv_libraries:
             return
-        
+
+        with self._lock:
+            self._update_libraries(movie_libraries, tv_libraries)
+
+    def _update_libraries(self, movie_libraries: List, tv_libraries: List) -> None:
+        """Indexes what the libraries hold. The caller holds the lock."""
         current_libraries = self.movie_libraries + self.tv_libraries
         new_libraries = movie_libraries + tv_libraries
 
@@ -125,11 +132,10 @@ class PlexLibraryIndex:
             elif index_expired:
                 debug_me(f"Reindexing '{library.title}' because its index has expired ({elapsed_time(now - last_refresh)})")
 
-            # Update state
+            n = len(self.index_items(library, library.all()))
             self.library_snapshots[library.title] = new_snapshot
             self.last_refresh[library.title] = now
 
-            n = len(self.index_items(library, library.all()))
             debug_me(f"Indexed {n} {MediaType.TV_SHOW.value if library.type == 'show' else MediaType.MOVIE.value} items from library {library.title}")
             return True
 
@@ -140,7 +146,8 @@ class PlexLibraryIndex:
            entries. Each entry also carries the plexapi item itself, so a caller that needs more
            than the index fields (ranked mode reads the media folder) can use the same listing
            instead of asking Plex again."""
-        self.index[library.title] = {}
+        # Lookups do not take the lock, so they read the old entries until the walk finishes
+        library_index: Dict[str, List[Dict]] = {}
         entries = []
         for item in items:
             # Index values come from the listing response only - without this, reading an attribute
@@ -158,7 +165,8 @@ class PlexLibraryIndex:
             }
             entries.append(entry)
             for key in self._title_keys(item):
-                self.index[library.title].setdefault(key, []).append(entry)
+                library_index.setdefault(key, []).append(entry)
+        self.index[library.title] = library_index
         return entries
 
     @staticmethod
@@ -220,7 +228,7 @@ class PlexLibraryIndex:
         lookup_string = normalize_title(title)
         candidates = []
 
-        for lib_index in self.index.values():
+        for lib_index in list(self.index.values()):
             candidates.extend(c for c in lib_index.get(lookup_string, []) if c["type"] in _kind)
 
         if candidates and year is not None:

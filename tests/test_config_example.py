@@ -4,6 +4,8 @@ Nothing reads config.json.example at runtime, so a syntax error in it stays invi
 until somebody copies it to config.json to set the tool up, and then it fails at the
 first load with a message about the file they just copied rather than the file they
 copied it from. It was unparseable for a long stretch, so it is checked here.
+
+The path mappings example in the README is checked for the same reason.
 """
 
 import json
@@ -14,8 +16,9 @@ import pytest
 
 from core.config import Config
 
-EXAMPLE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                       "config", "config.json.example")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+EXAMPLE = os.path.join(ROOT, "config", "config.json.example")
+README = os.path.join(ROOT, "README.md")
 
 
 @pytest.mark.unit
@@ -35,3 +38,14 @@ def test_the_example_config_loads_as_a_config(tmp_path):
 
     assert config.apprise_urls == []
     assert config.schedules == []
+
+
+@pytest.mark.unit
+def test_the_readme_path_mappings_example_is_valid_json():
+    with open(README, encoding="utf-8") as readme:
+        blocks = readme.read().split("```")[1::2]
+    examples = [block for block in blocks if "path_mappings" in block]
+
+    assert len(examples) == 1
+    assert [mapping["plex_path"] for mapping in json.loads(examples[0])["path_mappings"]] == [
+        "D:\\Videos\\Movies", "E:/Media/Movies", "F:\\Media\\TV Shows"]

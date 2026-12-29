@@ -10,10 +10,11 @@ import tempfile
 
 import pytest
 
-import artwork_uploader
+import artwork_curator
 import core.globals as app_globals
 import web_routes
 from models.instance import Instance
+from plex.plex_connector import PlexConnector
 
 
 @pytest.fixture
@@ -34,6 +35,8 @@ def upload(tmp_path, monkeypatch):
     monkeypatch.setattr(web_routes, "RunHistory", lambda: _NullRunHistory())
     monkeypatch.setattr(app_globals, "cancel_scrape", False)
     monkeypatch.setattr(app_globals, "scrapes_running", 1)
+    monkeypatch.setattr(app_globals, "plex", PlexConnector())
+    monkeypatch.setattr(PlexConnector, "ensure_libraries", lambda self: True)
 
     def extract(instance, zip_path, extract_dir, *args, **kwargs):
         with open(os.path.join(extract_dir, "poster.jpg"), "wb") as extracted:
@@ -41,7 +44,7 @@ def upload(tmp_path, monkeypatch):
         return [], 0, "", "", ""
 
     monkeypatch.setattr(web_routes, "extract_and_list_zip", extract)
-    monkeypatch.setattr(artwork_uploader, "process_uploaded_artwork", lambda *args, **kwargs: None)
+    monkeypatch.setattr(artwork_curator, "process_uploaded_artwork", lambda *args, **kwargs: None)
 
     def run():
         source = tmp_path / "chunked-upload"
@@ -55,8 +58,6 @@ def upload(tmp_path, monkeypatch):
             None,
             {"set.zip": {"temp_path": str(source)}},
             web_routes.re.compile(r".*"),
-            lambda path: "portrait",
-            lambda artwork: 0,
         )
 
     return run, created
@@ -102,7 +103,7 @@ def test_a_failed_upload_removes_both_temporary_directories(upload, monkeypatch)
     def boom(*args, **kwargs):
         raise RuntimeError("Plex went away")
 
-    monkeypatch.setattr(artwork_uploader, "process_uploaded_artwork", boom)
+    monkeypatch.setattr(artwork_curator, "process_uploaded_artwork", boom)
 
     with pytest.raises(RuntimeError):
         run()

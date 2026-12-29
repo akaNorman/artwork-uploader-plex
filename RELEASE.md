@@ -1,6 +1,6 @@
 # Release Process
 
-This document describes the automated release process for Artwork Uploader for Plex.
+This document describes the automated release process for Artwork Curator.
 
 ## Overview
 
@@ -104,8 +104,8 @@ Since the changelog is auto-generated from commits, write clear, descriptive com
 ## Checking Releases
 
 After pushing a tag, you can:
-- View the GitHub Action progress: https://github.com/mscodemonkey/artwork-uploader-plex/actions
-- See the release when complete: https://github.com/mscodemonkey/artwork-uploader-plex/releases
+- View the GitHub Action progress: https://github.com/nakedroboticcore/artwork-curator/actions
+- See the release when complete: https://github.com/nakedroboticcore/artwork-curator/releases
 
 ## Troubleshooting
 

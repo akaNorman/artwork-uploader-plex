@@ -16,7 +16,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 import core.globals as globals
-from artwork_uploader import process_bulk_import_from_ui
+from artwork_curator import process_bulk_import_from_ui
 from models.instance import Instance
 
 
@@ -46,12 +46,12 @@ def test_second_bulk_import_is_refused_while_one_is_running():
             messages["status"] = message
 
         with (
-            patch("artwork_uploader.scrape_and_upload") as mock_scrape_and_upload,
-            patch("artwork_uploader.update_log", side_effect=fake_update_log),
-            patch("artwork_uploader.update_status", side_effect=fake_update_status),
-            patch("artwork_uploader.send_notification") as mock_send_notification,
-            patch("artwork_uploader.notify_web"),
-            patch("artwork_uploader.debug_me"),
+            patch("artwork_curator.scrape_and_upload") as mock_scrape_and_upload,
+            patch("artwork_curator.update_log", side_effect=fake_update_log),
+            patch("artwork_curator.update_status", side_effect=fake_update_status),
+            patch("artwork_curator.send_notification") as mock_send_notification,
+            patch("artwork_curator.notify_web"),
+            patch("artwork_curator.debug_me"),
         ):
             process_bulk_import_from_ui(instance, parsed_urls, "test_bulk.txt")
 
@@ -85,12 +85,12 @@ def test_refused_scheduled_bulk_import_sends_a_notification():
         parsed_urls = [MagicMock()]
 
         with (
-            patch("artwork_uploader.scrape_and_upload") as mock_scrape_and_upload,
-            patch("artwork_uploader.update_log"),
-            patch("artwork_uploader.update_status"),
-            patch("artwork_uploader.send_notification") as mock_send_notification,
-            patch("artwork_uploader.notify_web"),
-            patch("artwork_uploader.debug_me"),
+            patch("artwork_curator.scrape_and_upload") as mock_scrape_and_upload,
+            patch("artwork_curator.update_log"),
+            patch("artwork_curator.update_status"),
+            patch("artwork_curator.send_notification") as mock_send_notification,
+            patch("artwork_curator.notify_web"),
+            patch("artwork_curator.debug_me"),
         ):
             process_bulk_import_from_ui(instance, parsed_urls, "test_bulk.txt", schedule_id=SCHEDULE_ID)
 
@@ -119,12 +119,12 @@ def test_bulk_import_releases_the_lock_so_the_next_run_can_start():
         parsed_urls = [MagicMock()]
 
         with (
-            patch("artwork_uploader.scrape_and_upload") as mock_scrape_and_upload,
-            patch("artwork_uploader.update_log"),
-            patch("artwork_uploader.update_status"),
-            patch("artwork_uploader.send_notification"),
-            patch("artwork_uploader.notify_web"),
-            patch("artwork_uploader.debug_me"),
+            patch("artwork_curator.scrape_and_upload") as mock_scrape_and_upload,
+            patch("artwork_curator.update_log"),
+            patch("artwork_curator.update_status"),
+            patch("artwork_curator.send_notification"),
+            patch("artwork_curator.notify_web"),
+            patch("artwork_curator.debug_me"),
         ):
             process_bulk_import_from_ui(instance, parsed_urls, "test_bulk.txt")
 
@@ -157,12 +157,12 @@ def test_bulk_import_releases_the_lock_when_plex_is_not_configured():
         parsed_urls = [MagicMock()]
 
         with (
-            patch("artwork_uploader.scrape_and_upload") as mock_scrape_and_upload,
-            patch("artwork_uploader.update_log"),
-            patch("artwork_uploader.update_status") as mock_update_status,
-            patch("artwork_uploader.send_notification"),
-            patch("artwork_uploader.notify_web"),
-            patch("artwork_uploader.debug_me"),
+            patch("artwork_curator.scrape_and_upload") as mock_scrape_and_upload,
+            patch("artwork_curator.update_log"),
+            patch("artwork_curator.update_status") as mock_update_status,
+            patch("artwork_curator.send_notification"),
+            patch("artwork_curator.notify_web"),
+            patch("artwork_curator.debug_me"),
         ):
             process_bulk_import_from_ui(instance, parsed_urls, "test_bulk.txt")
 
@@ -203,12 +203,12 @@ def test_lock_actually_serializes_concurrent_bulk_imports():
             return None
 
         with (
-            patch("artwork_uploader.scrape_and_upload", side_effect=slow_scrape_and_upload),
-            patch("artwork_uploader.update_log"),
-            patch("artwork_uploader.update_status"),
-            patch("artwork_uploader.send_notification"),
-            patch("artwork_uploader.notify_web"),
-            patch("artwork_uploader.debug_me"),
+            patch("artwork_curator.scrape_and_upload", side_effect=slow_scrape_and_upload),
+            patch("artwork_curator.update_log"),
+            patch("artwork_curator.update_status"),
+            patch("artwork_curator.send_notification"),
+            patch("artwork_curator.notify_web"),
+            patch("artwork_curator.debug_me"),
         ):
             first_thread = threading.Thread(
                 target=process_bulk_import_from_ui,

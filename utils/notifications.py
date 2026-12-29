@@ -5,7 +5,7 @@ from core import globals
 from pprint import pprint
 from models.instance import Instance
 from core.constants import BOOTSTRAP_COLORS, ANSI_RESET, ANSI_BOLD, DEFAULT_LOG_PATH, URL_SOURCE_MAP, URL_TYPE_MAP
-from services.notify_service import NotifyService
+from services.notify_service import NotifyService, redact_channel_url
 
 # For backwards compatibility
 bootstrap_colors = BOOTSTRAP_COLORS
@@ -132,7 +132,7 @@ def update_log(instance: Instance, update_text: str, broadcast: bool = False) ->
             with print_lock:
                 print(f"[{timestamp}] Error in update_log: {e}")
 
-def notify_web(instance: Instance, event, data_to_include = None, silent=False):
+def notify_web(instance: Instance, event, data_to_include = None, silent=False, to=None):
 
     if instance.mode == "web":
         instance_data = {
@@ -143,7 +143,7 @@ def notify_web(instance: Instance, event, data_to_include = None, silent=False):
         payload = data_to_include or {}
         merged_arguments = payload | instance_data
         debug_me(f"{ANSI_BOLD}{BOOTSTRAP_COLORS.get('secondary').get('ansi')}[{event}]{ANSI_RESET} {merged_arguments if not silent else instance_data}")
-        globals.web_socket.emit(event, merged_arguments)
+        globals.web_socket.emit(event, merged_arguments, to=to)
 
 def send_notification(instance: Instance, message: str, event: str = None) -> None:
 
@@ -171,13 +171,13 @@ def send_notification(instance: Instance, message: str, event: str = None) -> No
             notify_success = True
             for url in urls:
                 notifier.add_url(url)
-                url_success = notifier.send_notification("Artwork Uploader", message)
+                url_success = notifier.send_notification("Artwork Curator", message)
                 if url_success:
-                    debug_me(f"📢 Notification sent successfully for URL: {url}")
-                    update_log(instance, f"📢 Notification sent successfully for URL: {url}")
+                    debug_me(f"📢 Notification sent successfully for URL: {redact_channel_url(url)}")
+                    update_log(instance, f"📢 Notification sent successfully for URL: {redact_channel_url(url)}")
                 else:
-                    debug_me(f"⚠️ Notification failed to send for URL: {url}")
-                    update_log(instance, f"⚠️ Notification failed to send for URL: {url}")
+                    debug_me(f"⚠️ Notification failed to send for URL: {redact_channel_url(url)}")
+                    update_log(instance, f"⚠️ Notification failed to send for URL: {redact_channel_url(url)}")
                 notify_success = notify_success and url_success
                 notifier.clear_urls()
             if len(urls) > 1:

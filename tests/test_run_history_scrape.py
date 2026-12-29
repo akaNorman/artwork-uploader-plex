@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 import core.globals as globals
-from artwork_uploader import process_scrape_url_from_web
+from artwork_curator import process_scrape_url_from_web
 from models.instance import Instance
 from services.run_history import RunHistory
 from core.enums import RunType, RunTrigger, RunOutcome
@@ -31,7 +31,7 @@ URL = "https://theposterdb.com/set/12345"
 @pytest.fixture
 def history(tmp_path, monkeypatch):
     real_history = RunHistory(str(tmp_path / "run_history.json"))
-    monkeypatch.setattr("artwork_uploader.RunHistory", lambda: real_history)
+    monkeypatch.setattr("artwork_curator.RunHistory", lambda: real_history)
     return real_history
 
 
@@ -69,9 +69,9 @@ def _scrape(**counts):
 @pytest.mark.unit
 def test_a_scrape_is_recorded_with_its_counters(history, configured_plex):
     with (
-        patch("artwork_uploader.scrape_and_upload", side_effect=_scrape(assets=3, success=2, cached=1, locked=1)),
-        patch("artwork_uploader.notify_web"),
-        patch("artwork_uploader.update_status"),
+        patch("artwork_curator.scrape_and_upload", side_effect=_scrape(assets=3, success=2, cached=1, locked=1)),
+        patch("artwork_curator.notify_web"),
+        patch("artwork_curator.update_status"),
     ):
         process_scrape_url_from_web(Instance(mode="cli"), URL)
 
@@ -93,9 +93,9 @@ def test_the_options_are_stripped_from_the_recorded_url(history, configured_plex
     """The main tab appends the chosen options to the URL. The history records the URL
     that was scraped, not the whole command line."""
     with (
-        patch("artwork_uploader.scrape_and_upload", side_effect=_scrape(assets=1, success=1)),
-        patch("artwork_uploader.notify_web"),
-        patch("artwork_uploader.update_status"),
+        patch("artwork_curator.scrape_and_upload", side_effect=_scrape(assets=1, success=1)),
+        patch("artwork_curator.notify_web"),
+        patch("artwork_curator.update_status"),
     ):
         process_scrape_url_from_web(Instance(mode="cli"), f"{URL} --force --year 2021")
 
@@ -105,9 +105,9 @@ def test_the_options_are_stripped_from_the_recorded_url(history, configured_plex
 @pytest.mark.unit
 def test_an_upload_that_exhausted_its_retries_is_recorded_as_partial(history, configured_plex):
     with (
-        patch("artwork_uploader.scrape_and_upload", side_effect=_scrape(assets=2, success=1, failed=1)),
-        patch("artwork_uploader.notify_web"),
-        patch("artwork_uploader.update_status"),
+        patch("artwork_curator.scrape_and_upload", side_effect=_scrape(assets=2, success=1, failed=1)),
+        patch("artwork_curator.notify_web"),
+        patch("artwork_curator.update_status"),
     ):
         process_scrape_url_from_web(Instance(mode="cli"), URL)
 
@@ -119,9 +119,9 @@ def test_an_upload_that_exhausted_its_retries_is_recorded_as_partial(history, co
 @pytest.mark.unit
 def test_a_scrape_that_processed_nothing_is_recorded_as_skipped(history, configured_plex):
     with (
-        patch("artwork_uploader.scrape_and_upload", side_effect=_scrape()),
-        patch("artwork_uploader.notify_web"),
-        patch("artwork_uploader.update_status"),
+        patch("artwork_curator.scrape_and_upload", side_effect=_scrape()),
+        patch("artwork_curator.notify_web"),
+        patch("artwork_curator.update_status"),
     ):
         process_scrape_url_from_web(Instance(mode="cli"), URL)
 
@@ -135,9 +135,9 @@ def test_a_cancelled_scrape_is_recorded_as_stopped(history, configured_plex):
         return None, None
 
     with (
-        patch("artwork_uploader.scrape_and_upload", side_effect=cancel_midway),
-        patch("artwork_uploader.notify_web"),
-        patch("artwork_uploader.update_status"),
+        patch("artwork_curator.scrape_and_upload", side_effect=cancel_midway),
+        patch("artwork_curator.notify_web"),
+        patch("artwork_curator.update_status"),
     ):
         process_scrape_url_from_web(Instance(mode="cli"), URL)
 
@@ -149,9 +149,9 @@ def test_a_scraper_error_is_recorded_as_failed(history, configured_plex):
     from core.exceptions import ScraperException
 
     with (
-        patch("artwork_uploader.scrape_and_upload", side_effect=ScraperException("nothing there")),
-        patch("artwork_uploader.notify_web"),
-        patch("artwork_uploader.update_status"),
+        patch("artwork_curator.scrape_and_upload", side_effect=ScraperException("nothing there")),
+        patch("artwork_curator.notify_web"),
+        patch("artwork_curator.update_status"),
     ):
         process_scrape_url_from_web(Instance(mode="cli"), URL)
 
@@ -164,9 +164,9 @@ def test_plex_not_configured_is_recorded_as_failed_without_scraping(history):
     globals.plex.ensure_libraries.return_value = False
 
     with (
-        patch("artwork_uploader.scrape_and_upload") as mock_scrape,
-        patch("artwork_uploader.notify_web"),
-        patch("artwork_uploader.update_status"),
+        patch("artwork_curator.scrape_and_upload") as mock_scrape,
+        patch("artwork_curator.notify_web"),
+        patch("artwork_curator.update_status"),
     ):
         process_scrape_url_from_web(Instance(mode="cli"), URL)
 
@@ -184,8 +184,8 @@ def test_an_invalid_url_is_still_recorded(history, configured_plex):
     from core.exceptions import InvalidUrl
 
     with (
-        patch("artwork_uploader.notify_web"),
-        patch("artwork_uploader.update_status"),
+        patch("artwork_curator.notify_web"),
+        patch("artwork_curator.update_status"),
         pytest.raises(InvalidUrl),
     ):
         process_scrape_url_from_web(Instance(mode="cli"), "not a url at all")

@@ -1,4 +1,4 @@
-# Development Dependencies for Artwork Uploader
+# Development Dependencies for Artwork Curator
 # Install with: pip install -r requirements-dev.txt
 
 # Include production requirements

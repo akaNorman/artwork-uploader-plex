@@ -40,167 +40,146 @@ def parse_movie(movie_title):
         return None, None
 
 
-import re
-
 def parse_title(title: str):
     # Strip any trailing spaces before the extension
     title = re.sub(r"\s+\.", ".", title).strip()
 
-    # Regular expression patterns to match TV shows, movies, collections, episodes, and backgrounds
-    episode_pattern = r".*S(?P<season>\d+)\s+E(?P<episode>\d+).*"
-    season_pattern = r".*Season\s+(?P<season>\d+).*"
-    specials_pattern = r".*-\s*Specials.*"
-    title_pattern_with_year = r"^(?P<title>.+)\s+\((?P<year>\d{4})\)$"
-    title_pattern_without_year = r"^(?P<title>.+)$"
+    # Helper to split "Title (YYYY)" in ("Title", YYYY, has_year)
+    def split_title_year(title_to_split: str) -> tuple[str, int | None, bool]:
+        match = re.match(r"^(?P<title>.+)\s+\((?P<year>\d{4})\)$", title_to_split.strip())
+        if match:
+            return match.group("title").strip(), int(match.group("year")), True
+        return title_to_split.strip(), None, False
 
-    movie_or_show_pattern = r"^(?P<title>.+)\s+\((?P<year>\d{4})\)"
-    background_pattern = r"^(?P<title>.+)\s+\((?P<year>\d{4})\)\s+-\s+Backdrop"
-    tv_sq_art_pattern = r"^(?P<title>.+)\s+\((?P<year>\d{4})\)\s+-\s+S(?P<season>\d+)\s+OST" # Mediux square art items have this unique format so we can use it to identify them
-    movie_sq_art_pattern = r"^(?P<title>.+)\s+\((?P<year>\d{4})\)\s+-\s+OST"
-    collection_pattern = r"^(?!.*\(\d{4}\))(?P<title>.+)$" # Collections don't have a year in their name and some collection poster files don't have the word "Collection" in them
-
-    # If it matches the episode pattern (SxxExx or SxEx), it's a TV show title card
-    # We populate the season, episode and set artwork type to title_card, and then extract the base title for further processing
-    episode_match = re.match(episode_pattern, title, re.IGNORECASE)
+    # Match episode title cards by the SXX EYY pattern
+    episode_match = re.match(r"^(?P<title_with_year>.+?)\s+-\s+S(?P<season>\d+)\s*E(?P<episode>\d+)$", title, re.IGNORECASE)
     if episode_match:
-        season = int(episode_match.group('season'))
-        episode = int(episode_match.group('episode'))
-        type = FileType.TITLE_CARD.value
-        base = re.split(r"\s+-\s+S\d+\s*E\d+.*", title, 1, flags=re.IGNORECASE)[0].strip()
-
-    # If it matches the season pattern, it's a TV show season cover
-    # We populate the season, set episode to None and artwork type to season_cover, and then extract the base title for further processing
-    season_match = re.match(season_pattern, title, re.IGNORECASE)
-    if season_match:
-        season = int(season_match.group('season'))
-        episode = None
-        type = FileType.SEASON_COVER.value
-        base = re.split(r"\s+-\s+Season\s+\d+.*", title, 1, flags=re.IGNORECASE)[0].strip()
-    
-    # If it matches the specials pattern, it's a TV show specials season cover
-    # We set season to 0, episode to None, and artwork type to season_cover, and then extract the base title for further processing
-    specials_match = re.match(specials_pattern, title, re.IGNORECASE)
-    if specials_match:
-        season = 0
-        episode = None
-        type = FileType.SEASON_COVER.value
-        base = re.split(r"\s+-\s+Specials.*", title, 1, flags=re.IGNORECASE)[0].strip()
-
-    # If any of the above matched, we process as a TV show
-    if episode_match or season_match or specials_match:
-        # We check if the title includes a year in parentheses
-        title_match = re.match(title_pattern_with_year, base)
-        if not title_match:
-            # Try matching without year
-            title_match = re.match(title_pattern_without_year, base)
-            if title_match:
-                # We extract the title, set year to None
-                title_only = title_match.group('title').strip()
-                year = None
-            else:
-                title_only = base
-                year = None
-        else:
-            # We extract both title and year
-            title_only = title_match.group('title').strip()
-            year = int(title_match.group('year'))
-        # Finally, we return the parsed TV show artwork metadata with as much data as possible
+        title_with_year = episode_match.group("title_with_year")
+        title_only, year, _ = split_title_year(title_with_year)
         artwork = {
             "media": MediaType.TV_SHOW.value,
             "title": title_only,
             "year": year,
-            "season": season,
-            "episode": episode,
-            "file_type": type,
-            "author": None
+            "season": int(episode_match.group("season")),
+            "episode": int(episode_match.group("episode")),
+            "file_type": FileType.TITLE_CARD.value,
+            "author": None,
         }
-        debug_me(
-            f"Matched '{title}' as TV Show {"Title Card" if episode is not None else "Season Cover"} "
-            + f"for '{artwork['title']}{f" ({artwork['year']})" if artwork['year'] else ''}', "
-            + f"Season {artwork['season']}{f", Episode {artwork['episode']}" if artwork['episode'] is not None else ''}"
-        )
+        debug_me(f"Matched '{title}' as TV Show Title Card for '{title_with_year}' S{artwork['season']}E{artwork['episode']}")
         return artwork
 
-    # If we got to this point, we know it's not an episode or season cover, so we check for other types
-    # Check if it's a background (if it matches it's a background but if it doesn't it could still be because not all background files contain "Backdrop" in the title)
-    # So we'll check later based on image orientation (landscape means background) in web_routes.py / extract_and_list_zip function
-    background_match = re.match(background_pattern, title, re.IGNORECASE)
-    if background_match:
-        artwork = {
-            "media": "Unknown",
-            "title": background_match.group('title').strip(),
-            "year": int(background_match.group('year')),
-            "season": "Backdrop",
-            "episode": None,
-            "file_type": FileType.BACKGROUND.value,
-            "author": None
-        }
-        debug_me(f"Matched '{title}' as either movie, TV show or collection background for '{artwork['title']} ({artwork['year']})'")
-        return artwork
-    
-    # Check if it's a Mediux square art for TV Show
-    tv_sq_art_match = re.match(tv_sq_art_pattern, title, re.IGNORECASE)
-    if tv_sq_art_match:
+    # Match season backdrops by the Season XX - Backdrop pattern
+    season_bg_match = re.match(r"^(?P<title_with_year>.+?)\s+-\s+Season\s+(?P<season>\d+)\s+-\s+Backdrop$", title, re.IGNORECASE)
+    if season_bg_match:
+        title_with_year = season_bg_match.group("title_with_year")
+        title_only, year, _ = split_title_year(title_with_year)
         artwork = {
             "media": MediaType.TV_SHOW.value,
-            "title": tv_sq_art_match.group('title').strip(),
-            "year": int(tv_sq_art_match.group('year')),
-            "season": "SquareArt",
-            # "season": int(tv_sq_art_match.group('season')),
-            "episode": None,
-            "file_type": FileType.SQUARE_ART.value,
-            "author": None
+            "title": title_only,
+            "year": year,
+            "season": int(season_bg_match.group("season")),
+            "episode": "Backdrop",
+            "file_type": FileType.BACKGROUND.value,
+            "author": None,
         }
-        debug_me(f"Matched '{title}' as square art for TV Show '{artwork['title']} ({artwork['year']})'")
-        return artwork
-    
-    # Check if it's a Mediux square art for Movie
-    movie_sq_art_match = re.match(movie_sq_art_pattern, title, re.IGNORECASE)
-    if movie_sq_art_match:
-        artwork = {
-            "media": MediaType.MOVIE.value,
-            "title": movie_sq_art_match.group('title').strip(),
-            "year": int(movie_sq_art_match.group('year')),
-            "season": None,
-            "episode": None,
-            "file_type": FileType.SQUARE_ART.value,
-            "author": None
-        }
-        debug_me(f"Matched '{title}' as square art for Movie '{artwork['title']} ({artwork['year']})'")
+        debug_me(f"Matched '{title}' as TV Show Season Backdrop for '{title_with_year}' Season {artwork['season']}")
         return artwork
 
-    # If we got to this point and it doesn't contain "Backdrop", it could still be a background or a movie or tv show poster
-    # We'll assume initially it's a movie poster if it matches the movie/show pattern (because it has a year in parentheses)
-    movie_or_show_match = re.match(movie_or_show_pattern, title, re.IGNORECASE)
+    # If not a backdrop, everything matching the Season XX will be a season cover
+    season_match = re.match(r"^(?P<title_with_year>.+?)\s+-\s+Season\s+(?P<season>\d+)$", title, re.IGNORECASE)
+    if season_match:
+        title_with_year = season_match.group("title_with_year")
+        title_only, year, _ = split_title_year(title_with_year)
+        artwork = {
+            "media": MediaType.TV_SHOW.value,
+            "title": title_only,
+            "year": year,
+            "season": int(season_match.group("season")),
+            "episode": "Cover",
+            "file_type": FileType.SEASON_COVER.value,
+            "author": None,
+        }
+        debug_me(f"Matched '{title}' as TV Show Season Cover for '{title_with_year}' Season {artwork['season']}")
+        return artwork
+
+    # TPDb names S00 as Specials
+    specials_match = re.match(r"^(?P<title_with_year>.+?)\s+-\s+Specials$", title, re.IGNORECASE)
+    if specials_match:
+        title_with_year = specials_match.group("title_with_year")
+        title_only, year, _ = split_title_year(title_with_year)
+        artwork = {
+            "media": MediaType.TV_SHOW.value,
+            "title": title_only,
+            "year": year,
+            "season": 0,
+            "episode": "Cover",
+            "file_type": FileType.SEASON_COVER.value,
+            "author": None,
+        }
+        debug_me(f"Matched '{title}' as TV Show Specials Cover for '{title_with_year}'")
+        return artwork
+
+    # Match by Mediux file suffix for non-poster assets
+    suffix_match = re.match(r"^(?P<title_with_year>.+?)\s+-\s+(?P<suffix>Backdrop|Logo|Square Art|Thumb)$", title, re.IGNORECASE)
+    if suffix_match:
+        title_with_year = suffix_match.group("title_with_year")
+        suffix = suffix_match.group("suffix")
+        title_only, year, has_year = split_title_year(title_with_year)
+
+        suffix_map = {
+            "backdrop": (FileType.BACKGROUND.value, "Backdrop"),
+            "logo": (FileType.CLEAR_LOGO.value, "ClearLogo"),
+            "square art": (FileType.SQUARE_ART.value, "SquareArt"),
+            "thumb": ("thumb", "Thumb"),  # Skip/handle Thumb if you don't use it separately
+        }
+        file_type, season_label = suffix_map[suffix.lower()]
+        media = "Unknown" if has_year else MediaType.COLLECTION.value
+
+        artwork = {
+            "media": media,
+            "title": title_only,
+            "year": year,
+            "season": season_label,
+            "episode": None,
+            "file_type": file_type,
+            "author": None,
+        }
+        debug_me(f"Matched '{title}' as Movie or TV Show {file_type} for '{title_with_year}'")
+        return artwork
+
+    # If we get to this point, it's either a movie or TV show poster (if it has a year)
+    movie_or_show_match = re.match(r"^(?P<title>.+)\s+\((?P<year>\d{4})\)$", title, re.IGNORECASE)
     if movie_or_show_match:
+        title_only = movie_or_show_match.group("title").strip()
+        year = int(movie_or_show_match.group("year"))
         artwork = {
             "media": "Unknown",
-            "title": movie_or_show_match.group('title').strip(),
-            "year": int(movie_or_show_match.group('year')),
+            "title": title_only,
+            "year": year,
             "season": None,
             "episode": None,
             "file_type": FileType.POSTER.value,
-            "author": None
+            "author": None,
         }
-        debug_me(f"Matched '{title}' as either Movie or TV Show poster for '{artwork['title']} ({artwork['year']})'")
+        debug_me(f"Matched '{title}' as Movie or TV Show poster for '{title_only} ({year})'")
         return artwork
 
-    # At the point we can only check if it's a collection (case insensitive)
-    collection_match = re.match(collection_pattern, title, re.IGNORECASE)
+    # If it doesn't have a year, it's a collection poster
+    collection_match = re.match(r"^(?!.*\(\d{4}\))(?P<title>.+)$", title, re.IGNORECASE)
     if collection_match:
+        title_only = collection_match.group("title").strip()
         artwork = {
             "media": MediaType.COLLECTION.value,
-            "title": re.sub(r"\s+-\s+Backdrop$", "", title, flags=re.IGNORECASE).strip(),  # Remove trailing " - Backdrop" if present
+            "title": title_only,
             "year": None,
             "season": None,
             "episode": None,
             "file_type": FileType.COLLECTION_POSTER.value,
-            "author": None
+            "author": None,
         }
-        debug_me(f"Matched '{title}' as Collection poster for '{artwork['title']}'")
+        debug_me(f"Matched '{title}' as Collection poster for '{title_only}'")
         return artwork
 
-    # If none of the above matched, return "unable_to_parse"
     return {"media": "unable_to_parse", "message": "The title format is unrecognized."}
 
 

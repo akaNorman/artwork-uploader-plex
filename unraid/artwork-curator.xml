@@ -1,0 +1,48 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>artwork-curator</Name>
+  <Repository>ghcr.io/nakedroboticcore/artwork-curator:latest</Repository>
+  <Registry>https://github.com/NakedRoboticCore/artwork-curator/pkgs/container/artwork-curator</Registry>
+  <Network>bridge</Network>
+
+  <Shell>bash</Shell>
+  <Privileged>false</Privileged>
+
+  <Icon>https://raw.githubusercontent.com/NakedRoboticCore/artwork-curator/main/static/icon-256.png</Icon>
+
+  <WebUI>http://[IP]:[PORT:4567]</WebUI>
+
+  <Overview>Apply poster sets from ThePosterDB and Mediux to the movies, shows, seasons, episodes and collections in your Plex libraries. Scrape a set by URL or upload a downloaded Zip file, run bulk imports on a schedule, and get artwork applied when Sonarr or Radarr imports something. Artwork can also go to your Kometa asset directory, or next to your media files as Plex local media assets. A web UI runs all of it, and artwork tracking skips anything already applied, so a re-run is fast.</Overview>
+
+  <Support>https://github.com/NakedRoboticCore/artwork-curator/issues</Support>
+  <Project>https://github.com/NakedRoboticCore/artwork-curator</Project>
+
+  <TemplateURL>https://raw.githubusercontent.com/NakedRoboticCore/artwork-curator/main/unraid/artwork-curator.xml</TemplateURL>
+  <ReadMe>https://github.com/NakedRoboticCore/artwork-curator#readme</ReadMe>
+
+  <Category>MediaApp:Other Tools:Utilities</Category>
+  <ExtraSearchTerms>plex poster artwork theposterdb mediux kometa title card artwork-uploader</ExtraSearchTerms>
+
+  <Requires>A Plex server and a Plex token. Set both in the web UI on first run.</Requires>
+
+  <License>MIT</License>
+  <Changes>Initial template</Changes>
+  <Date>2026-12-19</Date>
+
+  <MinVer>6.1</MinVer>
+
+  <Screenshot>https://raw.githubusercontent.com/NakedRoboticCore/artwork-curator/main/assets/ScraperTab.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/NakedRoboticCore/artwork-curator/main/assets/BulkImportTab.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/NakedRoboticCore/artwork-curator/main/assets/HistoryTab.png</Screenshot>
+
+  <Config Name="WebUI" Target="4567" Default="4567" Mode="tcp" Description="Port for the web UI." Type="Port" Display="always" Required="true" Mask="false">4567</Config>
+  <Config Name="Config" Target="/artwork-curator/config" Default="/mnt/user/appdata/artwork-curator/config" Mode="rw" Description="Settings and app data, including config.json." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/artwork-curator/config</Config>
+  <Config Name="Bulk imports" Target="/artwork-curator/bulk_imports" Default="/mnt/user/appdata/artwork-curator/bulk_imports" Mode="rw" Description="Bulk import files, one URL per line." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/artwork-curator/bulk_imports</Config>
+  <Config Name="Logs" Target="/artwork-curator/logs" Default="/mnt/user/appdata/artwork-curator/logs" Mode="rw" Description="The log of each run, shown in the web UI." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/artwork-curator/logs</Config>
+  <Config Name="Media" Target="/media" Default="" Mode="rw" Description="Optional. Needed only for Save as Plex local media assets. Map the folder that holds your Plex libraries. Give it the container path your Plex container uses, and you need no path mappings. Add one path for each library root that sits elsewhere." Type="Path" Display="always" Required="false" Mask="false"></Config>
+  <Config Name="Kometa assets" Target="/assets" Default="" Mode="rw" Description="Optional. Needed only to save artwork for Kometa. Map your Kometa asset folder." Type="Path" Display="always" Required="false" Mask="false"></Config>
+  <Config Name="Kometa config" Target="/kometa_config" Default="" Mode="rw" Description="Optional. Your Kometa config folder, the one that holds config.yml. Needed only to run Kometa on new or updated assets." Type="Path" Display="always" Required="false" Mask="false"></Config>
+  <Config Name="Docker socket" Target="/var/run/docker.sock" Default="" Mode="ro" Description="Optional. Set it to /var/run/docker.sock so the app can start a Kometa run in your Kometa container. Leave it empty if you use a socket proxy, and set DOCKER_HOST instead." Type="Path" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="DOCKER_HOST" Target="DOCKER_HOST" Default="" Description="Optional. The address of a Docker socket proxy, such as tcp://socket-proxy:2375, used in place of the Docker socket." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Temp" Target="/temp" Default="" Mode="rw" Description="Optional. A folder to save artwork into instead of the Kometa asset folder, for testing with the temp option." Type="Path" Display="advanced" Required="false" Mask="false"></Config>
+</Container>

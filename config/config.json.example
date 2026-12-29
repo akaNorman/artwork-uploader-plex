@@ -1,5 +1,5 @@
 {
-    "_comment": "Configuration template for Artwork Uploader for Plex",
+    "_comment": "Configuration template for Artwork Curator",
     "_instructions": "1. Copy this file to 'config.json' 2. Replace the placeholder values below 3. Restart the application",
 
     "base_url": "http://your-plex-server:32400",
@@ -12,7 +12,7 @@
     "_plex_local_assets": "Saves assets locally alongside your media files following the Plex local media assets convention",
 
     "path_mappings": [],
-    "_path_mappings": "List of path mappings in the format { 'plex_path': '/plex/path', 'app_path': '/app/path' } in case Plex and Artwork Uploader don't see the same paths to the media folders (only used if plex_local_assets is set to true). Best configured through the web UI",
+    "_path_mappings": "List of path mappings in the format { 'plex_path': '/plex/path', 'app_path': '/app/path' } in case Plex and Artwork Curator don't see the same paths to the media folders (only used if plex_local_assets is set to true). Best configured through the web UI",
 
     "bulk_txt": "bulk_import.txt",
     "_bulk_txt_help": "Default filename for bulk import operations",
@@ -115,10 +115,10 @@
     "_oidc_issuer": "URL of your OIDC provider (must use https)",
 
     "oidc_client_id": "",
-    "_oidc_client_id": "Artwork Uploader's client ID on the OIDC provider",
+    "_oidc_client_id": "Artwork Curator's client ID on the OIDC provider",
 
     "oidc_client_secret": "",
-    "_oidc_client_secret": "Artwork Uploader's client secret (must be created at the OIDC provider)",
+    "_oidc_client_secret": "Artwork Curator's client secret (must be created at the OIDC provider)",
     
     "oidc_scopes": ["email", "groups", "openid", "profile"],
     "oidc_scopes": "List of OIDC scopes to fetch",
@@ -129,8 +129,8 @@
     "oidc_allowed_groups": [],
     "_oidc_allowed_groups": "List of allowed OIDC groups",
 
-    "external_url": "https://artwork-uploader.example.com",
-    "_external_url": "Artwork Uploader's external URL (must be https)",
+    "external_url": "https://artwork-curator.example.com",
+    "_external_url": "Artwork Curator's external URL (must be https)",
 
     "apprise_urls": [],
     "_apprise_urls_help": "List of notification channels, each {\"url\": <Apprise URL>, \"events\": [<event names>]}. Configure through the web UI",

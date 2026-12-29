@@ -5,7 +5,7 @@ import types
 
 import pytest
 
-import artwork_uploader
+import artwork_curator
 import core.globals as app_globals
 from models.callbacks import ProcessingCallbacks
 from models.options import Options
@@ -71,8 +71,8 @@ def test_bulk_ranked_pass_ranks_in_file_order_and_leaves_other_lines(monkeypatch
         upload_retry_attempts=1, upload_retry_backoff_seconds=0), raising=False)
     monkeypatch.setattr(app_globals, "docker", False, raising=False)
     monkeypatch.setattr(app_globals, "plex", types.SimpleNamespace(movie_libraries=[], tv_libraries=[]), raising=False)
-    monkeypatch.setattr(artwork_uploader, "update_log", lambda instance, message: None)
-    monkeypatch.setattr(artwork_uploader, "notify_web", lambda *a, **k: None)
+    monkeypatch.setattr(artwork_curator, "update_log", lambda instance, message: None)
+    monkeypatch.setattr(artwork_curator, "notify_web", lambda *a, **k: None)
     refreshed = []
     monkeypatch.setattr(ThePosterDBScraper, "refresh_index", lambda self: refreshed.append(self.url) or 0)
 
@@ -92,7 +92,7 @@ def test_bulk_ranked_pass_ranks_in_file_order_and_leaves_other_lines(monkeypatch
     lines = [_line("https://theposterdb.com/user/DarkMatte"), _line("https://mediux.pro/sets/1"),
              _line("https://theposterdb.com/user/mapas01")]
     tally = ProcessingCallbacks()
-    remaining, errors = artwork_uploader.run_ranked_pass(types.SimpleNamespace(), lines, tally)
+    remaining, errors = artwork_curator.run_ranked_pass(types.SimpleNamespace(), lines, tally)
 
     assert seen["users"] == ["darkmatte", "mapas01"]
     assert seen["dry_run"] is dry_run and seen["kometa_base"] == "/k"
@@ -108,10 +108,10 @@ def test_bulk_ranked_pass_without_a_kometa_folder_changes_nothing(monkeypatch):
     monkeypatch.setattr(app_globals, "config", types.SimpleNamespace(kometa_base="", ranked_dry_run=False), raising=False)
     monkeypatch.setattr(app_globals, "docker", False, raising=False)
     logs = []
-    monkeypatch.setattr(artwork_uploader, "update_log", lambda instance, message: logs.append(message))
+    monkeypatch.setattr(artwork_curator, "update_log", lambda instance, message: logs.append(message))
     monkeypatch.setattr(ranked_service, "RankedService", lambda *a, **k: pytest.fail("must not run"))
 
-    remaining, errors = artwork_uploader.run_ranked_pass(
+    remaining, errors = artwork_curator.run_ranked_pass(
         types.SimpleNamespace(), [_line("https://theposterdb.com/user/DarkMatte")], ProcessingCallbacks())
 
     assert errors == 1 and remaining == []
@@ -120,10 +120,10 @@ def test_bulk_ranked_pass_without_a_kometa_folder_changes_nothing(monkeypatch):
 
 def test_dry_run_bulk_file_without_user_urls_runs_nothing(monkeypatch):
     monkeypatch.setattr(app_globals, "config", types.SimpleNamespace(kometa_base="/k", ranked_dry_run=True), raising=False)
-    monkeypatch.setattr(artwork_uploader, "update_log", lambda instance, message: None)
+    monkeypatch.setattr(artwork_curator, "update_log", lambda instance, message: None)
     monkeypatch.setattr(ranked_service, "RankedService", lambda *a, **k: pytest.fail("must not run"))
 
-    remaining, errors = artwork_uploader.run_ranked_pass(
+    remaining, errors = artwork_curator.run_ranked_pass(
         types.SimpleNamespace(), [_line("https://mediux.pro/sets/1")], ProcessingCallbacks())
 
     assert remaining == [] and errors == 0
@@ -167,3 +167,51 @@ def test_webhook_ranked_dry_run_skips_upstream_staged_kometa_path(monkeypatch):
 
     assert finished == ["skipped"]
     assert any("Show (2020)" in line and "dry run" in line for line in logged)
+
+
+@pytest.mark.parametrize("kind", ["movie", "tv"])
+def test_live_ranked_mode_takes_imports_before_the_staged_kometa_path(monkeypatch, kind):
+    """With ranked mode live, films, shows and upgrades all go through the ranking, never through
+       upstream's staged-asset shortcut (which covers film upgrades too since 1.7.2)."""
+    from unittest.mock import MagicMock
+    from services import webhook_service
+    from services.webhook_service import WebhookService, parse_event
+
+    monkeypatch.setattr(app_globals, "config", MagicMock(
+        ranked_mode=True, ranked_dry_run=False, save_to_kometa=True, kometa_auto_run=True), raising=False)
+    monkeypatch.setattr(webhook_service, "_log", lambda text: None)
+    monkeypatch.setattr(WebhookService, "_resolve_staged_artwork",
+                        lambda self, event: pytest.fail("staged Kometa path must not run in ranked mode"))
+    ranked = []
+    monkeypatch.setattr(WebhookService, "_attempt_ranked", lambda self, event, *args: ranked.append(event.title))
+
+    item = {"title": "Thing", "year": 2020, "tmdbId": 42}
+    payload = {"eventType": "Download", "isUpgrade": True}
+    payload |= {"movie": item} if kind == "movie" else {
+        "series": item, "episodes": [{"seasonNumber": 1, "episodeNumber": 1}]}
+    event = parse_event(payload)
+    WebhookService()._attempt(event, WebhookService._dedupe_key(event), "2026-01-01T00:00:00", ProcessingCallbacks())
+
+    assert ranked == ["Thing"]
+
+
+def test_ranked_import_stops_when_no_plex_library_is_held(monkeypatch):
+    """No library held means nothing can match, so the import is recorded as failed, not run."""
+    from unittest.mock import MagicMock
+    from services import webhook_service
+    from services.webhook_service import WebhookService, parse_event
+
+    plex = MagicMock()
+    plex.ensure_libraries.return_value = False
+    monkeypatch.setattr(app_globals, "plex", plex, raising=False)
+    monkeypatch.setattr(webhook_service, "_log", lambda text: None)
+    monkeypatch.setattr(ranked_service, "RankedService", lambda *a, **k: pytest.fail("must not run"))
+    finished = []
+    monkeypatch.setattr(WebhookService, "_finish",
+                        lambda self, event, key, started_at, tally, outcome: finished.append(outcome))
+
+    event = parse_event({"eventType": "Download", "movie": {"title": "Thing", "year": 2020, "tmdbId": 42}})
+    WebhookService()._attempt_ranked(event, WebhookService._dedupe_key(event), "2026-01-01T00:00:00",
+                                     ProcessingCallbacks(), 0, None)
+
+    assert finished == ["failed"]

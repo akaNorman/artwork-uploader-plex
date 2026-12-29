@@ -14,6 +14,7 @@ from models.options import Options
 from models.callbacks import ProcessingCallbacks
 from utils.utils import elapsed_time, _plural
 from core import globals
+from core.enums import MediaType
 from core.exceptions import (
     PlexConnectorException,
     ScraperException,
@@ -64,9 +65,7 @@ class ArtworkProcessor:
 
         try:
             start_time = time.time()
-            self.callbacks.debug("Calling scraper.scrape")
             scraper.scrape()
-            self.callbacks.debug("Returned from scraper.scrape")
         except ScraperException as e:
             self.callbacks.log(f"❌ Scraper error: {str(e)}")
             raise ScraperException(f"Scraper error: {str(e)}") from e
@@ -300,7 +299,7 @@ class ArtworkProcessor:
             self.callbacks.log(f"⏩ {description} | Skipping {skipped} asset{_plural(skipped)} based on filters | Processing {total_files} asset{_plural(total_files)}")
 
         # Process collections
-        for col_key, artwork_list in artwork_dict["collections"].items():
+        for col_key, artwork_list in artwork_dict[MediaType.COLLECTION.value].items():
             self.callbacks.debug(f"Processing collection key: {col_key}")
             if globals.cancel_scrape:
                 break
@@ -310,7 +309,7 @@ class ArtworkProcessor:
                 process_func=processor.process_collection_artwork
             )               
         # Process TV shows
-        for show_key, artwork_list in artwork_dict["tv_shows"].items():
+        for show_key, artwork_list in artwork_dict[MediaType.TV_SHOW.value].items():
             self.callbacks.debug(f"Processing TV show key: {show_key}")
             if globals.cancel_scrape:
                 break
@@ -320,7 +319,7 @@ class ArtworkProcessor:
                 process_func=processor.process_tv_artwork
             )
         # Process movies
-        for movie_key, artwork_list in artwork_dict["movies"].items():
+        for movie_key, artwork_list in artwork_dict[MediaType.MOVIE.value].items():
             self.callbacks.debug(f"Processing movie key: {movie_key}")
             if globals.cancel_scrape:
                 break

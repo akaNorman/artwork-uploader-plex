@@ -1,7 +1,7 @@
 """
 Service for managing scheduled bulk import jobs.
 
-Extracted from artwork_uploader.py to reduce file size and improve
+Extracted from artwork_curator.py to reduce file size and improve
 maintainability.
 """
 
@@ -89,7 +89,7 @@ class SchedulerService:
                 except (ValueError, TypeError):
                     pass
             else:
-                sched.next_run = job.next_run
+                sched.next_run = job.next_run.isoformat()
             meta = {
                 "file": sched.file,
                 "interval_value": sched.interval_value,
@@ -129,6 +129,23 @@ class SchedulerService:
         self.schedule_meta.pop(job_id, None)
 
         return True
+
+    def put_back_schedule(self, job_id: str, job: schedule.Job, meta: Dict) -> None:
+        """
+        Put a removed job back as it was.
+
+        The job keeps its own next run. Adding the schedule again would work out
+        a new one, and skip a run that fell due while the job was out.
+
+        Args:
+            job_id: Job ID the job had in scheduled_jobs
+            job: The job that was removed
+            meta: The entry the job had in schedule_meta
+        """
+        self.scheduled_jobs[job_id] = job
+        self.schedule_meta[job_id] = meta
+        # Last, because the scheduler thread can run the job at once, and the job reads its entry above
+        schedule.jobs.append(job)
 
     def get_jobs_for_file(self, filename: str) -> List[str]:
         """
@@ -249,8 +266,9 @@ class SchedulerService:
         """
         Work out whether a schedule (daily or interval) missed its most recent run.
 
-        A run is only considered missed if we have a recorded last run time that
-        predates it - a schedule with no recorded run yet is never treated as having missed anything.
+        A run is only considered missed if we have a recorded last run time that predates it.
+        A daily schedule with no recorded run has missed one once its stored next run has passed.
+        The scheduler starts an interval schedule like that on its own.
 
         Args:
             sched: The BulkSchedule instance to check
@@ -262,11 +280,15 @@ class SchedulerService:
         """
         now = datetime.now()
 
-        if not sched.last_run:
+        if not sched.last_run and not (sched.time and sched.holds_next_run()):
             return None, False
 
         try:
-            last_run_at = datetime.fromisoformat(sched.last_run)
+            if sched.last_run:
+                last_run_at = datetime.fromisoformat(sched.last_run)
+            else:
+                # Just before the first run was due, so that run counts as missed
+                last_run_at = datetime.fromisoformat(sched.next_run) - timedelta(minutes=1)
         except (ValueError, TypeError):
             return None, False
 

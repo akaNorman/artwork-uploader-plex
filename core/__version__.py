@@ -1,16 +1,16 @@
 """
-Version information for Artwork Uploader for Plex.
+Version information for Artwork Curator.
 
 This module provides version metadata for the application.
 Import version information from here rather than hardcoding it elsewhere.
 """
 
-__version__ = "1.7.0"
-__version_info__ = (1, 7, 0, "patch")
-__author__ = "mscodemonkey"
+__version__ = "1.7.7"
+__version_info__ = (1, 7, 7, "patch")
+__author__ = "nakedroboticcore"
 __license__ = "MIT"
-__url__ = "https://github.com/mscodemonkey/artwork-uploader-plex"
-__description__ = "Automated artwork uploader for Plex from ThePosterDB and MediUX"
+__url__ = "https://github.com/nakedroboticcore/artwork-curator"
+__description__ = "A tool to curate your Plex server's movie and TV artwork with sets and collections from Mediux and ThePosterDB."
 
 
 def get_version_string() -> str:
@@ -18,9 +18,9 @@ def get_version_string() -> str:
     Get formatted version string for display.
 
     Returns:
-        Formatted version string (e.g., "Artwork Uploader for Plex v0.3.7-beta")
+        Formatted version string (e.g., "Artwork Curator v2.0.0-beta")
     """
-    return f"Artwork Uploader for Plex v{__version__}"
+    return f"Artwork Curator v{__version__}"
 
 
 def get_version_tuple() -> tuple:

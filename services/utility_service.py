@@ -1,7 +1,7 @@
 """
 Service for utility functions.
 
-Extracted from artwork_uploader.py to reduce file size and improve
+Extracted from artwork_curator.py to reduce file size and improve
 maintainability.
 """
 

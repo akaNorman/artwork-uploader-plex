@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Version bump utility for Artwork Uploader for Plex.
+Version bump utility for Artwork Curator.
 
 This script helps automate version updates and creates git tags for releases.
 

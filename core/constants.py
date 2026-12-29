@@ -6,7 +6,7 @@ from core.__version__ import __version__, __url__
 from core.enums import ArtworkIDPrefix, FileType, MediaType, NotificationEvent, FilterType
 
 # Application metadata
-APP_NAME = "Artwork Uploader for Plex"
+APP_NAME = "Artwork Curator"
 CURRENT_VERSION = f"v{__version__}"
 GITHUB_REPO = __url__.replace("https://github.com/", "")
 
@@ -47,6 +47,9 @@ DEFAULT_MOVIE_LIBRARY = ["Movies"]
 # Plex library index refresh timeout (seconds)
 PLEX_LIBRARY_INDEX_TIMEOUT = 6 * 60 * 60 # Default 6 hours
 
+# Plex maximum asset file size
+PLEX_MAX_API_UPLOAD_SIZE = 10 * 1024 * 1024 # 10 MB
+
 # Default Filter types
 DEFAULT_MEDIUX_FILTERS = [
     FilterType.TITLE_CARD.value,
@@ -55,13 +58,14 @@ DEFAULT_MEDIUX_FILTERS = [
     FilterType.SHOW_COVER.value,
     FilterType.MOVIE_POSTER.value,
     FilterType.COLLECTION_POSTER.value,
-    FilterType.SQUARE_ART.value
+    FilterType.SQUARE_ART.value,
+    FilterType.CLEAR_LOGO.value,
 ]
 DEFAULT_TPDB_FILTERS = [
     FilterType.MOVIE_POSTER.value,
     FilterType.SHOW_COVER.value,
     FilterType.SEASON_COVER.value,
-    FilterType.COLLECTION_POSTER.value
+    FilterType.COLLECTION_POSTER.value,
 ]
 
 # Artwork type to Plex label prefix mapping
@@ -72,7 +76,8 @@ ARTWORK_ID_MAP = {
     FileType.MOVIE_POSTER.value: ArtworkIDPrefix.POSTER.value,
     FileType.COLLECTION_POSTER.value: ArtworkIDPrefix.POSTER.value,
     FileType.SEASON_COVER.value: ArtworkIDPrefix.SEASON.value,
-    FileType.TITLE_CARD.value: ArtworkIDPrefix.EPISODE.value
+    FileType.TITLE_CARD.value: ArtworkIDPrefix.EPISODE.value,
+    FileType.CLEAR_LOGO.value: ArtworkIDPrefix.CLEAR_LOGO.value,
 }
 
 # Artwork type to display string mapping
@@ -83,7 +88,8 @@ ARTWORK_TYPE_MAP = {
     FileType.MOVIE_POSTER.value: "Poster",
     FileType.COLLECTION_POSTER.value: "Collection poster",
     FileType.SEASON_COVER.value: "Season cover",
-    FileType.TITLE_CARD.value: "Title card"
+    FileType.TITLE_CARD.value: "Title card",
+    FileType.CLEAR_LOGO.value: "Clear logo",
 }
 
 # Artwork type to Kometa asset filename mapping. Kometa's item-level asset names are
@@ -96,6 +102,20 @@ ARTWORK_FILENAME_MAP = {
     FileType.MOVIE_POSTER.value: "poster",
     FileType.COLLECTION_POSTER.value: "poster",
     FileType.POSTER.value: "poster",
+    FileType.CLEAR_LOGO.value: "clearlogo",
+}
+
+# Season and episode labels for different asset types
+SEASON_LABEL_MAP = {
+    FileType.SHOW_COVER.value: "Cover",
+    FileType.POSTER.value: "Cover",
+    FileType.BACKGROUND.value: "Backdrop",
+    FileType.CLEAR_LOGO.value: "ClearLogo",
+    FileType.SQUARE_ART.value: "SquareArt",
+}
+EPISODE_LABEL_MAP = {
+    FileType.SEASON_COVER.value: "Cover",
+    FileType.BACKGROUND.value: "Backdrop",
 }
 
 # Media types
@@ -133,6 +153,7 @@ WEBHOOK_RETRY_DELAYS = [20, 60, 180, 600]  # seconds; retries while the imported
 MEDIUX_BASE_URL = "https://mediux.pro"
 MEDIUX_API_BASE_URL = "https://api.mediux.io"
 MEDIUX_IMG_BASE_URL = "https://img.mediux.io/assets/original"
+MEDIUX_IMG_JPEG_URL = "https://img.mediux.io/assets/jpg"
 
 # Kometa integration
 KOMETA_OVERLAY_LABEL = "Overlay"

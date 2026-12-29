@@ -2,7 +2,7 @@
 Web routes and Socket.IO handlers for the Flask application.
 
 This module contains all Flask routes and Socket.IO event handlers,
-extracted from artwork_uploader.py for better organization and maintainability.
+extracted from artwork_curator.py for better organization and maintainability.
 
 The routes are organized into:
 - HTTP routes (Flask @app.route)
@@ -10,22 +10,24 @@ The routes are organized into:
 - Helper functions for file uploads and processing
 """
 
-import os, logging, flask.cli, sys, re, base64, hmac, shutil, tempfile, zipfile, subprocess, threading, uuid, requests, html
+import os, logging, flask.cli, sys, re, base64, hmac, secrets, shutil, tempfile, zipfile, subprocess, threading, uuid, requests
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 from packaging import version
 from plexapi.server import PlexServer
 from flask import render_template, send_from_directory, request, redirect, url_for, session, jsonify
+from flask_socketio import SocketIO
 from requests_oauthlib import OAuth2Session
 from functools import wraps
 from core import globals
-from services.notify_service import NotifyService
+from services.notify_service import NotifyService, redact_channel_url
 from utils.utils import calculate_file_md5, get_host_path, is_docker_socket_available, _plural
 from models.instance import Instance
 from models.bulk_schedule import BulkSchedule
 from models.callbacks import ProcessingCallbacks
 from core.config import Config, normalize_notification_channels
-from core.enums import FileType, MediaType, ScraperSource, StatusColor, RunType, RunTrigger, RunOutcome, IntervalUnit, AuthType
+from core.enums import FileType, MediaType, ScraperSource, StatusColor, RunType, RunTrigger, RunOutcome, AuthType
 from core.exceptions import RunDeleteError, LogDeleteError
 from core.__version__ import __version__
 from processors.media_metadata import parse_title
@@ -42,7 +44,10 @@ from core.constants import (
     OIDC_REQUEST_TIMEOUT,
     DOCKER_KOMETA_ASSETS_PATH,
     DOCKER_KOMETA_TEMP_PATH,
-    DOCKER_KOMETA_CONFIG_PATH
+    DOCKER_KOMETA_CONFIG_PATH,
+    DEFAULT_MEDIUX_FILTERS,
+    SEASON_LABEL_MAP,
+    EPISODE_LABEL_MAP,
 )
 
 def authentication_required():
@@ -81,11 +86,69 @@ def clean_settings_form(form) -> dict:
     return form
 
 def get_oidc_redirect_uri(config):
-    if config.external_url:
+    """The OIDC callback URL under external_url, or the one Flask builds when that is unset.
+       A hand edited config can hold a number or a list there, which counts as unset too."""
+    if isinstance(config.external_url, str) and config.external_url:
         base_url = config.external_url.rstrip("/")
         return f"{base_url}/login/oidc/callback"
     
     return url_for("oidc_callback", _external=True)
+
+def configure_session(web_app):
+    """Session settings for the login. SameSite=Lax keeps the cookie off a request another site
+       starts, the Socket.IO handshake included, while still sending it on the top level redirect
+       back from an OIDC provider, which Strict would drop."""
+    web_app.config['SECRET_KEY'] = secrets.token_hex(32)
+    web_app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(days=7)
+    web_app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
+
+def socket_origin_allowed(origin, environ):
+    """Whether a page at this Origin may open the socket.
+
+       The same origin check engineio makes by default, the scheme and host the request came in
+       on, or the ones a reverse proxy forwarded, plus the origin of external_url when it is set.
+       external_url is read on every handshake so a change saved in settings applies at once."""
+    if not origin:
+        return False
+    allowed = set()
+    if 'HTTP_HOST' in environ:
+        scheme = environ['wsgi.url_scheme']
+        host = environ['HTTP_HOST']
+        allowed.add(f"{scheme}://{host}")
+        forwarded_scheme = environ.get('HTTP_X_FORWARDED_PROTO', scheme).split(',')[0].strip()
+        forwarded_host = environ.get('HTTP_X_FORWARDED_HOST', host).split(',')[0].strip()
+        allowed.add(f"{forwarded_scheme}://{forwarded_host}")
+    config = globals.config if hasattr(globals, 'config') and globals.config else None
+    if config and config.external_url:
+        external_origin = origin_of_external_url(config.external_url)
+        if external_origin:
+            allowed.add(external_origin)
+    return origin.lower() in {entry.lower() for entry in allowed}
+
+def origin_of_external_url(external_url):
+    """The Origin a browser sends for a page under external_url, or None if it cannot be parsed.
+
+       save_config does not validate external_url, and the settings page that would fix a bad
+       value runs over the socket, so a parse error must skip the entry rather than fail the check.
+       A browser leaves the default port out of the Origin, so :443 on https and :80 on http go.
+       A hand edited config can hold a number or a list there, which urlsplit raises on too."""
+    if not isinstance(external_url, str):
+        return None
+    try:
+        external = urlsplit(external_url)
+    except ValueError:
+        return None
+    scheme = external.scheme.lower()
+    host = external.netloc.rpartition('@')[2]
+    default_port = {'https': ':443', 'http': ':80'}.get(scheme)
+    if default_port and host.endswith(default_port):
+        host = host[:-len(default_port)]
+    return f"{scheme}://{host}"
+
+def create_web_socket(web_app):
+    """Build the Socket.IO server the web UI runs over. Every UI action and the whole config go
+       over it, so only the app's own pages may connect, not any page the operator has open."""
+    return SocketIO(web_app, cors_allowed_origins=socket_origin_allowed, async_mode="threading")
 
 def setup_routes(web_app, config: Config):
     """
@@ -218,7 +281,7 @@ def setup_routes(web_app, config: Config):
 
             query_str = request.query_string.decode("utf-8")
             auth_response_url = f"{redirect_uri}?{query_str}" if query_str else redirect_uri
-            debug_me(f"Constructing auth response URL as {auth_response_url}")
+            debug_me(f"Constructing auth response URL from {redirect_uri}")
             oauth.fetch_token(
                 token_url=token_endpoint,
                 authorization_response=auth_response_url,
@@ -469,7 +532,9 @@ def setup_routes(web_app, config: Config):
             return {"status": "test ok"}, 200
         if event is None:
             return {"status": "ignored"}, 200
-        if globals.plex is None or not globals.plex.has_libraries():
+        # The run resolves any library still missing, so only an import that arrives with none held
+        # waits for Plex here
+        if globals.plex is None or not (globals.plex.has_libraries() or globals.plex.ensure_libraries()):
             update_log(Instance(broadcast=True), "⛔ Webhook received but Plex libraries are not configured")
             return {"status": "plex not configured"}, 503
 
@@ -493,12 +558,12 @@ def setup_socket_handlers(
         config: Configuration object
         filename_pattern: Regex pattern for validating filenames
 
-    Note: This function imports from artwork_uploader to avoid circular dependencies.
+    Note: This function imports from artwork_curator to avoid circular dependencies.
           It uses globals.web_socket which must be initialized before calling.
           Scheduled jobs are now managed through globals.scheduler_service.
     """
-    # Import functions from artwork_uploader (to avoid circular imports at module level)
-    from artwork_uploader import (
+    # Import functions from artwork_curator (to avoid circular imports at module level)
+    from artwork_curator import (
         process_scrape_url_from_web,
         request_scrape_stop,
         run_bulk_import_scrape_in_thread,
@@ -510,8 +575,6 @@ def setup_socket_handlers(
         update_scheduled_jobs,
         get_latest_version,
         current_version,
-        check_image_orientation,
-        sort_key
     )
 
     # Temporary storage for chunked uploads
@@ -603,7 +666,7 @@ def setup_socket_handlers(
             notify_web(Instance(broadcast=True), "backend_restarting", {})
 
             # Restart the app
-            os.execlp(python_cmd, python_cmd, "artwork_uploader.py")
+            os.execlp(python_cmd, python_cmd, "artwork_curator.py")
 
         except Exception as e:
             update_status(Instance(broadcast=True), "Update failed, restarting the app...", "danger")
@@ -624,7 +687,7 @@ def setup_socket_handlers(
                 url = url + f" --year {year}"
             if options:
                 url = url + " " + " ".join(options)
-            if filters and len(filters) < 6:
+            if filters and len(filters) < 8:
                 url = url + " --filters " + " ".join(filters)
             process_scrape_url_from_web(instance, url)
 
@@ -661,7 +724,9 @@ def setup_socket_handlers(
         config.load()
         update_scheduled_jobs()
         update_log(instance, "🔄 Configuration loaded")
-        notify_web(instance, "load_config", {"config": vars(config)})
+        # The config holds the Plex token and every secret, so it goes to the asking socket alone
+        # and silent keeps it out of the debug log
+        notify_web(instance, "load_config", {"config": vars(config)}, silent=True, to=request.sid)
 
     @globals.web_socket.on("load_bulk_filelist")
     def load_bulk_filelist(data):
@@ -679,18 +744,24 @@ def setup_socket_handlers(
     def get_log_file(data):
         """Get the contents of a log file and send them back to the frontend"""
         instance = Instance(data.get("instance_id"), "web")
-        log_file_name = data.get("log_file_name")
+        log_file_name = os.path.basename(data.get("log_file_name") or "")
         full_path = os.path.join(DEFAULT_LOG_PATH, log_file_name)
         log_file_contents = ""
         error = ""
 
-        try:
-            with open(full_path, "r", encoding="utf-8") as log_file:
-                log_file_contents = log_file.read()
-            debug_me(f"Successfully obtained contents of log file '{log_file_name}'")
-        except OSError as e:
-            debug_me(f"Unable to read contents of log file '{log_file_name}': {e.strerror}")
-            error = e.strerror
+        # The name comes from the socket client, so only a log the run history points at is opened.
+        # A run that wrote no log holds an empty name, which an empty request would match.
+        if log_file_name and any(run.get("log_file") == log_file_name for run in RunHistory().get_runs()):
+            try:
+                with open(full_path, "r", encoding="utf-8") as log_file:
+                    log_file_contents = log_file.read()
+                debug_me(f"Successfully obtained contents of log file '{log_file_name}'")
+            except OSError as e:
+                debug_me(f"Unable to read contents of log file '{log_file_name}': {e.strerror}")
+                error = e.strerror
+        else:
+            error = "No run in the run history has this log file"
+            debug_me(f"Refused to open log file {log_file_name!r}: {error}")
 
         notify_web(
             instance=instance,
@@ -779,13 +850,6 @@ def setup_socket_handlers(
 
     @globals.web_socket.on("load_run_history")
     def load_run_history(data):
-
-        def escape_js_attr(value) -> str:
-            """Escape a string for safe interpolation inside a single-quoted JS literal within a double-quoted HTML attribute."""
-            s = str(value or "")
-            s = s.replace("\\", "\\\\").replace("'", "\\'")
-            return html.escape(s, quote=True)
-
         """Load recent run history, optionally narrowed to one run type."""
         instance = Instance(data.get("instance_id"), "web", broadcast=True)
         run_type = data.get("run_type") or None
@@ -796,27 +860,32 @@ def setup_socket_handlers(
         for run in all_runs:
             if not run_type or run_type and run.get("run_type") == run_type:
                 runs.append(run)
+                # The label is a bulk file name or a scrape URL, so it goes out as data and the
+                # page writes it as text. label_kind says which kind of cell to build, label_text
+                # is what the cell shows, and a URL the handler can read gains its parts as
+                # plain strings.
                 label = run.get("label", "").replace("mediux.pro", "mediux.io")
-                timestamp = run.get("started_at", "")
-                onclick = f"""onclick="deleteRun('{timestamp}', '{escape_js_attr(label)}')" """
+                run["label_text"] = label
                 if label and "https" in label:
                     clean_url = label.replace("https://", "").strip()
                     parts = [p for p in clean_url.split("/") if p]
                     if len(parts) >= 3:
                         domain, asset_type, id = parts[0], parts[1], parts[2]
-                        source = URL_SOURCE_MAP.get(domain, "Unknown")
                         type = URL_TYPE_MAP.get(asset_type, { "icon": "question-circle", "label": "Unknown URL type" })
-                        run["html_label"] = (
-                            f"<a href='{label}' target='_blank' rel='noopener noreferrer' "
-                            f"class='text-decoration-none text-reset' title='{label}'>{source} "
-                            f"<i class='bi bi-{type.get('icon', 'question-circle')}' title='{type.get('label', 'Unknown URL type')}'></i> "
-                            f"<span class='input-monospace' style='font-size: 0.8rem;'>{id}</span></a> "
-                            f"<i class='bi bi-trash3 inline-run-btn text-danger cursor-pointer' style='cursor: pointer; font-size: 0.8rem;' title='Delete run' {onclick}></i>"
-                        )
+                        run["label_kind"] = "url"
+                        run["url_source"] = URL_SOURCE_MAP.get(domain, "Unknown")
+                        run["url_type_icon"] = type.get("icon", "question-circle")
+                        run["url_type_label"] = type.get("label", "Unknown URL type")
+                        run["url_id"] = id
                     else:
-                        run["html_label"] = f"<i class='bi bi-x-octagon text-danger' title='{label}'>&nbsp;Error parsing URL</i>"
+                        run["label_kind"] = "url_error"
+                elif label and "kometa" in label:
+                    run["label_kind"] = "kometa"
+                    run["label_text"] = label.replace("_", " ").title()
+                elif label and ".txt" in label:
+                    run["label_kind"] = "bulk_import"
                 elif label:
-                    run["html_label"] = f"<span class='text-nowrap'>{label} <i class='bi bi-trash3 inline-run-btn text-danger cursor-pointer' style='cursor: pointer; font-size: 0.8rem;' title='Delete run' {onclick}></i></span>"
+                    run["label_kind"] = "text"
 
         notify_web(
             instance=instance,
@@ -864,14 +933,14 @@ def setup_socket_handlers(
 
         # The server owns this cleanup: a client's in-memory schedule list can be
         # stale, and an orphaned schedule fires forever against a missing file.
-        for job_id in globals.scheduler_service.get_jobs_for_file(filename):
-            globals.scheduler_service.remove_schedule(job_id)
         config.load()
         remaining = [s for s in config.schedules if s.get("file") != filename]
-        if len(remaining) != len(config.schedules):
-            removed = len(config.schedules) - len(remaining)
-            config.schedules = remaining
-            config.save()
+        removed = len(config.schedules) - len(remaining)
+        if removed:
+            save_remaining_schedules(remaining)
+        for job_id in globals.scheduler_service.get_jobs_for_file(filename):
+            globals.scheduler_service.remove_schedule(job_id)
+        if removed:
             update_log(instance, f"🗑️ Removed {removed} schedule(s) for '{filename}'")
 
     @globals.web_socket.on("create_bulk_file")
@@ -954,25 +1023,25 @@ def setup_socket_handlers(
         # Disable the test button to prevent multiple clicks
         notify_web(instance, "add_spinner", { "element": "test_notif_btn", "mode": True })
         urls = data.get("urls", [])
-        notification_title = "Test Notification from Artwork Uploader"
+        notification_title = "Test Notification from Artwork Curator"
         notification_message = "This is a test notification to verify your notification settings are working correctly."
         test_notification = NotifyService()
         success = True
         failed = 0
         for url in urls:
             test_notification.add_url(url)
-            debug_me(f"Sending test notification to '{url}'")
+            debug_me(f"Sending test notification to '{redact_channel_url(url)}'")
             url_success = test_notification.send_notification(notification_title, notification_message)
             success = success and url_success
             if url_success:
-                debug_me(f"📢 Test notification sent successfully to '{url}'")
-                update_log(instance, f"📢 Test notification sent successfully to '{url}'")
+                debug_me(f"📢 Test notification sent successfully to '{redact_channel_url(url)}'")
+                update_log(instance, f"📢 Test notification sent successfully to '{redact_channel_url(url)}'")
                 if len(urls) == 1:
                     update_status(instance, f"Test notification sent successfully", "success", False, False, "check2-circle")
             else:
                 failed += 1
-                debug_me(f"❌ Test notification failed to send to '{url}'.")
-                update_log(instance, f"❌ Test notification failed to send to '{url}'")
+                debug_me(f"❌ Test notification failed to send to '{redact_channel_url(url)}'.")
+                update_log(instance, f"❌ Test notification failed to send to '{redact_channel_url(url)}'")
                 if len(urls) == 1:
                     update_status(instance, f"Test notification failed to send", "danger", False, False, "x-circle")
             test_notification.clear_urls()
@@ -997,7 +1066,7 @@ def setup_socket_handlers(
         auth_enabled = getattr(globals.config, "auth_enabled", False) or getattr(globals.config, "oidc_enabled", False)
         username = session.get("username", None)
         auth_type = session.get("auth_type", None)
-        debug_me(session)
+        debug_me(f"Reporting login status: username '{username}', login type '{auth_type}'")
 
         notify_web(
             instance=instance,
@@ -1071,8 +1140,8 @@ def setup_socket_handlers(
                 else:
                     config_changed = config_changed or new_config_dict[key] != current_config_dict[key]
 
-            # If the new configuration is the same, return
-            if not config_changed and not password_change:
+            # Saving the same settings again is how a user retries a reconnect that failed
+            if not config_changed and not password_change and globals.plex.holds_configured_libraries(globals.config):
                 update_status(instance, "No configuration change detected", "info", False, False, "info-circle")
                 notify_web(instance, "toggle_config_buttons")
                 return
@@ -1123,8 +1192,9 @@ def setup_socket_handlers(
                 )
                 return
             
-            notify_web(instance, "save_config", {"saved": True, "config": vars(config)})
-            notify_web(instance, "update_ui", {"config": vars(config)})
+            # Both events hold the whole config, so silent keeps them out of the debug log
+            notify_web(instance, "save_config", {"saved": True, "config": vars(config)}, silent=True)
+            notify_web(instance, "update_ui", {"config": vars(config)}, silent=True)
 
         except Exception as config_error:
             update_status(instance, str(config_error), color=StatusColor.WARNING.value)
@@ -1156,6 +1226,19 @@ def setup_socket_handlers(
             update_log(f"Faile to create folder: {str(e)}")
 
 
+    def save_remaining_schedules(remaining: list) -> None:
+        """Save the schedules a delete leaves, or put the list back and raise when the save fails.
+
+        Their jobs are removed only after this, because a schedule config.json still holds has to keep its job.
+        """
+        stored_schedules = config.schedules
+        config.schedules = remaining
+        try:
+            config.save()
+        except Exception:
+            config.schedules = stored_schedules
+            raise
+
     @globals.web_socket.on("delete_schedule")
     def delete_task_from_scheduler(data):
         """Delete a scheduled task, addressed by its own id.
@@ -1170,18 +1253,14 @@ def setup_socket_handlers(
             schedule_id = data.get("id")
 
             if schedule_id:
-                # Remove from scheduler service
-                removed = globals.scheduler_service.remove_schedule(schedule_id)
-
-                if removed:
-                    # Make sure it's also removed from the config file
+                if schedule_id in globals.scheduler_service.scheduled_jobs:
                     config.load()
-                    config.schedules = [
+                    save_remaining_schedules([
                         each_schedule
                         for each_schedule in config.schedules
                         if each_schedule.get("id") != schedule_id
-                    ]
-                    config.save()
+                    ])
+                    globals.scheduler_service.remove_schedule(schedule_id)
 
                     # And update the front-end
                     notify_web(instance, "delete_schedule", { "id": schedule_id, "deleted": True })
@@ -1232,34 +1311,57 @@ def setup_socket_handlers(
             if instance_id:
                 instance = Instance(instance_id, "web")
                 new_schedule = BulkSchedule(**data)
-                if run_now:
-                    new_schedule.next_run = ((datetime.now() + timedelta(minutes=2)).replace(second=0, microsecond=0)).isoformat()
-                elif data.get("last_run_status") == "never_run":
-                    new_schedule.compute_next_run()
-
-                # Validate the shape before anything is persisted or removed: a bad
-                # payload written to config.json would raise on every startup.
-                if not new_schedule.time and not (new_schedule.interval_value and new_schedule.interval_unit in IntervalUnit):
-                    update_log(instance, f"🔴 Rejected invalid schedule for '{new_schedule.file}': needs a daily time or a valid interval")
-                    notify_web(instance, "add_schedule", {"added": False, "file": new_schedule.file})
-                    return {"added": False, "file": new_schedule.file}
-
-                # Editing an existing schedule replaces its job under the same id
-                if new_schedule.id:
-                    globals.scheduler_service.remove_schedule(new_schedule.id)
-
-                # Make sure the schedule is saved as part of the config
-                config.load()
-                schedule_id = update_or_add_schedule(new_schedule)
-                config.save()
 
                 try:
+                    # A run that starts while the page is open leaves its copy of the last run out of date
+                    config.load()
+                    stored = next((each for each in config.schedules if each.get("id") == new_schedule.id), None)
+                    if stored:
+                        new_schedule.last_run = stored.get("last_run")
+                        new_schedule.last_run_status = stored.get("last_run_status") or "never_run"
+
+                    # Validate the shape before anything is computed, persisted or removed: a bad
+                    # payload written to config.json would raise on every startup.
+                    if not new_schedule.is_well_formed():
+                        update_log(instance, f"🔴 Rejected invalid schedule for '{new_schedule.file}': needs a daily time as HH:MM or a whole number of hours or days, and any last run as a date and time")
+                        notify_web(instance, "add_schedule", {"added": False, "file": new_schedule.file})
+                        return {"added": False, "file": new_schedule.file}
+
+                    # The scheduler thread stops on a next run it cannot compare with its clock
+                    if not new_schedule.holds_next_run():
+                        new_schedule.next_run = None
+
+                    if run_now:
+                        new_schedule.next_run = ((datetime.now() + timedelta(minutes=2)).replace(second=0, microsecond=0)).isoformat()
+                    elif new_schedule.last_run_status == "never_run":
+                        new_schedule.compute_next_run()
+
+                    # Editing an existing schedule replaces its job under the same id
+                    old_job = globals.scheduler_service.scheduled_jobs.get(new_schedule.id)
+                    old_meta = globals.scheduler_service.schedule_meta.get(new_schedule.id)
+                    if new_schedule.id:
+                        globals.scheduler_service.remove_schedule(new_schedule.id)
+
                     # Create the callback for this schedule
                     def schedule_callback(filename=new_schedule.file, schedule_id=new_schedule.id):
                         add_file_to_schedule_thread(instance, filename, schedule_id)
 
                     # Add to scheduler service, keeping the id from config
                     globals.scheduler_service.add_schedule(new_schedule, schedule_callback)
+
+                    # Save after the scheduler has it: add_schedule works out next_run when nothing has set it
+                    stored_schedules = [dict(each) for each in config.schedules]
+                    try:
+                        schedule_id = update_or_add_schedule(new_schedule)
+                        config.save()
+                    except Exception:
+                        # config.json still holds the old schedules, and the scheduler has to match it. So does
+                        # the config in memory, because the next run saves all of it.
+                        config.schedules = stored_schedules
+                        globals.scheduler_service.remove_schedule(new_schedule.id)
+                        if old_job:
+                            globals.scheduler_service.put_back_schedule(new_schedule.id, old_job, old_meta)
+                        raise
 
                     description = f"every day at {new_schedule.time}" if new_schedule.time else f"every {new_schedule.interval_value} {new_schedule.interval_unit}"
                     notify_web(instance, "add_schedule", {
@@ -1591,8 +1693,6 @@ def setup_socket_handlers(
                     plex_year,
                     upload_chunks,
                     filename_pattern,
-                    check_image_orientation,
-                    sort_key
                 )
 
                 # Cleanup after saving the file
@@ -1632,8 +1732,6 @@ def save_uploaded_file(
     plex_year: int,
     upload_chunks: dict,
     filename_pattern: re.Pattern,
-    check_image_orientation_func,
-    sort_key_func
 ):
     """
     Process the uploaded file from temp storage.
@@ -1646,10 +1744,8 @@ def save_uploaded_file(
         plex_year: Optional year override
         upload_chunks: Dictionary with temp file metadata
         filename_pattern: Regex pattern for validating filenames
-        check_image_orientation_func: Function to check image orientation
-        sort_key_func: Function to generate sort keys
     """
-    from artwork_uploader import process_uploaded_artwork
+    from artwork_curator import process_uploaded_artwork
 
     # Get the temp file path that was used during chunk uploads
     temp_upload_path = upload_chunks[file_name]["temp_path"]
@@ -1662,26 +1758,70 @@ def save_uploaded_file(
     temp_zip_folder = tempfile.mkdtemp()
     extract_dir = tempfile.mkdtemp()
     try:
-        # Move to a proper file location with correct filename for processing
-        temp_zip_path = os.path.join(temp_zip_folder, file_name)
+        # Move to a proper file location with correct filename for processing. The name is whatever
+        # the socket client sent, so it has to be a bare file name that lands directly in
+        # temp_zip_folder. A ../ or an absolute path would otherwise write the upload anywhere.
+        # A NUL byte is checked before realpath because the path functions raise on it rather than answering.
+        safe_name = os.path.basename(file_name or "")
+        if (not safe_name or safe_name != file_name or "\x00" in safe_name
+                or os.path.dirname(os.path.realpath(os.path.join(temp_zip_folder, safe_name))) != os.path.realpath(temp_zip_folder)):
+            reject_upload(instance, file_name, "the file name is not valid")
+            return
+        temp_zip_path = os.path.join(temp_zip_folder, safe_name)
 
-        shutil.move(temp_upload_path, temp_zip_path)
+        # A bare name can still fail here, for one the filesystem will not take such as a name too
+        # long for it. The client has to hear about it and the upload has to come off the count.
+        try:
+            shutil.move(temp_upload_path, temp_zip_path)
+        except OSError as e:
+            debug_me(f"Unable to move upload {file_name!r}: {e}")
+            reject_upload(instance, file_name, "the file could not be saved")
+            return
         debug_me(f"Moved {file_name} to temporary path: {temp_zip_folder}")
 
         debug_me(f"Saved ZIP file: {temp_zip_path}")
 
+        if not globals.plex.ensure_libraries():
+            RunHistory().add_run(
+                run_type=RunType.UPLOAD.value,
+                label=globals.upload_run_metadata.get("run_label", "unknown"),
+                started_at=globals.upload_run_metadata.get("start_time", datetime.now(timezone.utc).isoformat()),
+                ended_at=datetime.now(timezone.utc).isoformat(),
+                trigger=RunTrigger.MANUAL.value,
+                outcome=RunOutcome.FAILED.value
+            )
+            reject_upload(instance, file_name, "no Plex library could be resolved")
+            return
+
+        # The front-end sends plex_year as a string; convert it to int (or None) here
+        # so year matching in library_index/lookup compares int to int
+        try:
+            plex_year = int(str(plex_year).strip())
+        except (TypeError, ValueError):
+            plex_year = None
+        if plex_year is not None and plex_year <= 0:
+            plex_year = None
+
         update_log(instance, f"📦 {os.path.basename(temp_zip_path)} • Extracting ZIP file and parsing files...")
-        artwork_dict, skipped, zip_title, zip_author, zip_source = extract_and_list_zip(
-            instance,
-            zip_path=temp_zip_path,
-            extract_dir=extract_dir,
-            filename_pattern=filename_pattern,
-            filters=filters,
-            plex_title=plex_title,
-            plex_year=plex_year,
-            check_image_orientation_func=check_image_orientation_func,
-            sort_key_func=sort_key_func
-        )
+        try:
+            artwork_dict, skipped, zip_title, zip_author, zip_source = extract_and_list_zip(
+                instance,
+                zip_path=temp_zip_path,
+                extract_dir=extract_dir,
+                filename_pattern=filename_pattern,
+                filters=filters,
+                plex_title=plex_title,
+                plex_year=plex_year,
+            )
+        except zipfile.BadZipFile:
+            reject_upload(instance, file_name, "the file is not a ZIP archive")
+            return
+        except Exception as e:
+            # Anything else in the archive that cannot be read, such as a source.txt that is not
+            # UTF-8, would otherwise raise out of the socket handler and leave the upload counted.
+            debug_me(f"Unable to unpack upload {file_name!r}: {e}")
+            reject_upload(instance, file_name, "the file could not be unpacked")
+            return
         if globals.cancel_scrape:
             notify_web(instance, "progress_bar", {"message": "Parsing canceled by user...", "percent": 100})#, "bar_type": bar_type, "bar_speed": bar_speed})
             globals.main_bar["active"] = False
@@ -1709,6 +1849,15 @@ def save_uploaded_file(
             debug_me(f"Deleted temporary ZIP file: {temp_zip_path}")
         except OSError as e:
             debug_me(f"Error deleting temporary ZIP file: {e}")
+
+        if artwork_dict is None:
+            globals.scrapes_running -= 1
+            if globals.scrapes_running <= 0:
+                globals.scrapes_running = 0
+                globals.cancel_scrape = False
+                notify_web(instance, "scrape_state", { "running": False, "type": globals.scrape_type })
+                globals.scrape_type = "stopped"
+            return
 
         process_uploaded_artwork(
             instance,
@@ -1739,6 +1888,20 @@ def save_uploaded_file(
         shutil.rmtree(extract_dir, ignore_errors=True)
         debug_me(f"Removed temporary directories {temp_zip_folder} and {extract_dir}")
 
+def reject_upload(instance: Instance, file_name: str, reason: str):
+    """Tell the client an upload was refused and stop counting it as running."""
+    debug_me(f"Rejected upload {file_name!r}: {reason}")
+    update_log(instance, f"❌ {file_name} • Upload rejected, {reason}")
+    update_status(instance, f"Upload rejected, {reason}", color=StatusColor.DANGER.value)
+    globals.scrapes_running -= 1
+    if globals.scrapes_running <= 0:
+        globals.scrapes_running = 0
+        globals.cancel_scrape = False
+        globals.scrape_type = "stopped"
+        globals.main_bar["active"] = False
+        notify_web(instance, "scrape_state", { "running": False, "type": "upload" })
+        notify_web(instance, "progress_bar", { "percent": 100, "message": f"{file_name} • Upload rejected, {reason}", "bar_speed": "fast" })
+
 def extract_and_list_zip(
     instance: Instance,
     zip_path: str,
@@ -1747,8 +1910,6 @@ def extract_and_list_zip(
     filters: list,
     plex_title: str,
     plex_year: int,
-    check_image_orientation_func,
-    sort_key_func
 ) -> tuple[dict, int, str, str, str]:
     """
     Extract a ZIP file, flatten directories, and return a list of valid image files.
@@ -1758,18 +1919,22 @@ def extract_and_list_zip(
         extract_dir: Directory to extract into. The returned artwork dictionaries hold paths
             into it, so the caller creates it and removes it once it has finished reading them
         filename_pattern: Regex pattern for validating filenames
-        check_image_orientation_func: Function to check image orientation
-        sort_key_func: Function to generate sort keys
 
     Returns:
         List of artwork dictionaries sorted by media type, season, episode
     """
-    file_list = []
     zip_title = ""
     zip_author = ""
     zip_source = None
+    added_files = 0
     filtered_files = 0
-    # errored_files = 0
+    final_artwork = {
+        MediaType.MOVIE.value: {},
+        MediaType.TV_SHOW.value: {},
+        MediaType.COLLECTION.value: {},
+        "unavailable": {}
+    }
+    temp_dict = {}
 
     def progress_callback(current: int, total: int, title: str, bar_type:str = "main", bar_speed:str = "fast"):
         percent = (current / total * 100) if total > 0 else 0
@@ -1819,27 +1984,14 @@ def extract_and_list_zip(
         ]
         # total_files_in_zip = len(zip_infos)
         
-        notify_web(instance, "progress_bar", { "percent": 0, "message": "Parsing...", "bar_type": "main", "bar_speed": "fast" })
+        # notify_web(instance, "progress_bar", { "percent": 0, "message": "Parsing...", "bar_type": "main", "bar_speed": "fast" })
         globals.main_bar["active"] = False
-       
-        identified_media_map = {}
 
-        # Legacy Mediux ZIP files contain a source.txt file with metadata, we obtain title and author from there
+        # Legacy Mediux ZIP files contain a source.txt file with metadata, we reject them
         legacy_metadata_file = next((z for z in zip_ref.infolist() if os.path.basename(z.filename) == "source.txt"), None)
-        if not zip_source and legacy_metadata_file:
-            debug_me("Detected Mediux source")
-            zip_source = ScraperSource.MEDIUX.value
-            with zip_ref.open(legacy_metadata_file) as source, open(os.path.join(extract_dir, "source.txt"), "wb") as target:
-                target.write(source.read())
-            with open(os.path.join(extract_dir, "source.txt"), "r", encoding="utf-8") as source_file:
-                for line in source_file:
-                    if line.startswith("Title:"):
-                        zip_title = line.split("Title:")[1].strip()
-                        debug_me(f"Detected ZIP title: {zip_title}")
-                    if line.startswith("Author:"):
-                        zip_author = line.split("Author:")[1].strip()
-                        debug_me(f"Detected ZIP author: {zip_author}")
-            os.remove(os.path.join(extract_dir, "source.txt"))  # Clean up source.txt after obtaining author info
+        if legacy_metadata_file:
+            update_log(instance, f"❌ {zip_filename} | Legacy Mediux ZIP files are no longer supported. Please download a new ZIP file from Mediux.")
+            return None, 0, zip_title, zip_author, zip_source
 
         callbacks = ProcessingCallbacks(on_progress_update=progress_callback)
         callbacks.start_task(len(zip_infos), "Parsing ZIP file")
@@ -1869,183 +2021,154 @@ def extract_and_list_zip(
             # Obtain artwork title, year, media type, season, episode and artwork type by parsing the filename
             debug_me(f"Parsing artwork metadata from filename: {filename}")
             artwork = parse_title(os.path.splitext(filename)[0])
-            print(f"#"*200)
-            debug_me(artwork)
-            print(f"#"*200)
-            item_key = (artwork["title"], artwork["year"], None, zip_author, ScraperSource.UPLOAD.value)
-            print(item_key)
 
             if artwork["media"] == "unable_to_parse":
                 update_log(instance, f"❌ {filename} • {zip_author} | Unable to parse file name, format unrecognized")
-                # errored_files += 1
                 callbacks.advance_task()
                 callbacks.failed()
                 continue
             
-            # We start building a Title -> Media map with the media type (Movie, TV, Collection) correctly parsed by parse_title
-            if artwork["media"] != "Unknown" and artwork["title"] not in identified_media_map:
-                identified_media_map[artwork["title"]] = artwork["media"]
+            # Override title and year if provided, and remove them from the artwork item (they go in the item_key)
+            item_title = plex_title if plex_title else artwork["title"]
+            artwork.pop("title", None)
+            item_year = plex_year if plex_year else artwork.get("year")
+            artwork.pop("year", None)
 
-            # Override title and year if provided
-            artwork["title"] = plex_title if plex_title else artwork["title"]
-            artwork["year"] = plex_year if plex_year else artwork.get("year")
             # Add additional metadata
-            artwork["source"] = zip_source
             artwork["path"] = full_path
             artwork["checksum"] = md5
             artwork["id"] = "Upload"
-            artwork["author"] = zip_author
-            # Determine media type via Plex lookup if not a collection, find TMDb ID, title
-            # and year in the process for better matching later when processing artwork items
-            if artwork["media"] != "Collection":
-                media_type, tmdb_id, title, year = globals.plex.movie_or_show(artwork.get('title'), artwork.get('year'))
-                if "Error" in media_type:
-                    update_log(instance, f"❌ {filename} • {zip_author} | Error searching Plex")
-                    # errored_files += 1
-                    callbacks.advance_task()
-                    callbacks.failed()
-                    continue
 
-                # If we got a result from movie_or_show, we use that media type and we update the identified media map because the movie_or_show method is more accurate
-                if media_type != "unavailable":
-                    artwork["media"] = media_type
-                    identified_media_map[artwork["title"]] = media_type
-
-                # If we got "unavailable" from movie_or_show and we've already identified that title as a certain media type from another file, we use that
-                elif artwork["title"] in identified_media_map:
-                    artwork["media"] = identified_media_map[artwork["title"]]
-
-                # Otherwise we set it to "unavailable"
-                # If we got "unavailable" from movie_or_show and we got "Unknown" from parse_title, we set it to "unavailable"
-                elif media_type == "unavailable" and artwork["media"] == "Unknown":
-                    artwork["media"] = media_type
-                # If we get here and none of fhe above conditions are met, we have kept whatever media_type was determined by parse_title
-
-                artwork["title"] = title if title and title != artwork.get('title') else artwork.get('title')
-                artwork["tmdb_id"] = tmdb_id
-                if artwork.get('year') is None and year is not None:
-                    artwork['year'] = year
-            if artwork['media'] == "TV Show":
-                if artwork['season'] is None:
-                    artwork['season'] = "Cover"
-                    artwork['file_type'] = "show_cover"
-                if artwork['season'] == "Cover" and check_image_orientation_func(artwork["path"]) == "landscape":
-                    artwork['season'] = "Backdrop"
-                    artwork['file_type'] = "background"
-            if artwork['media'] == "Movie":
-                if check_image_orientation_func(artwork["path"]) == "landscape":
-                    artwork['file_type'] = "background"
-                elif artwork['file_type'] == "square_art" or check_image_orientation_func(artwork["path"]) == "square":
-                    artwork['file_type'] = "square_art"
-                else:
-                    artwork['file_type'] = "movie_poster"
-            if artwork['media'] == "Collection":
-                if check_image_orientation_func(artwork["path"]) == "landscape":
-                    artwork['file_type'] = "background"
-                elif check_image_orientation_func(artwork["path"]) == "square":
-                    artwork['file_type'] = "square_art"
-            if artwork['media'] == "unavailable":
-                if check_image_orientation_func(artwork["path"]) == "landscape":
-                    artwork['file_type'] = "background"
-                elif check_image_orientation_func(artwork["path"]) == "square" or "OST" in artwork["path"]:
-                    artwork['file_type'] = "square_art"
-                elif artwork['file_type'] == "season_cover":
-                    artwork['media'] = "TV Show"
-                else:
-                    # If we get to this point, there is no way to determine if it's a TV show or Movie, so default to poster
-                    # However this won't pass any filters (becuase it's either "movie_poster" or "show_cover"), so this artwork won't be 
-                    # processed further if any filters are specified. It will only be processed if no filters are set.
-                    artwork['file_type'] = "poster"  
-
-            # Check for filters and exclusions
-            if not filters or artwork["file_type"] in filters:
-                debug_me(
-                    f"✅ Including {artwork["file_type"].replace('_', ' ')} "
-                    f"for '{artwork['title']}"
-                    + (f" ({artwork['year']})'" if artwork['year'] is not None else "")
-                    + (f", Season {artwork['season']}" if isinstance(artwork['season'], int) else "")
-                    + (f", Episode {artwork['episode']}" if isinstance(artwork['episode'], int) else "")
-                    + f". Type is {artwork['file_type']}."
-                )
-                file_list.append(artwork)
+            if artwork["media"] == MediaType.COLLECTION.value:
+                temp_key = (item_title,) # We key collections with a 1-tuple to differentiate them
             else:
-                debug_me(
-                    f"⏩ Skipping {artwork["file_type"].replace('_', ' ')} "
-                    f"for '{artwork['title']}"
-                    + (f" ({artwork['year']})'" if artwork['year'] is not None else "")
-                    + (f", Season {artwork['season']}" if isinstance(artwork['season'], int) else "")
-                    + (f", Episode {artwork['episode']}" if isinstance(artwork['episode'], int) else "")
-                    + f" based on filters. Type is {artwork['file_type']} and filters are {filters}."
-                )
-                filtered_files += 1
-            callbacks.advance_task()
+                temp_key = (item_title, item_year) # We key everythong else with a 2-tuple
+            temp_dict.setdefault(temp_key, []).append(artwork)
 
-    # Final clean-up in an effort to leave as few assets as possible unidentified
-    final_file_list = []
-    tv_sq_art = 0
-    for artwork in file_list:
-        # If the media type was not identified for a file but later we identified the title and
-        # added it to the identified_media_map, we go back and update all assets for that same title
-        if artwork["media"] == "unavailable" and artwork["title"] in identified_media_map:
-            artwork["media"] = identified_media_map[artwork["title"]]
-        # If the season and espisode are None but we identified it as a TV Show
-        # then this means the asset is a show cover
-        if artwork["season"] is None and artwork["episode"] is None and artwork["media"] == MediaType.TV_SHOW.value:
-            artwork["season"] = "Cover"
-            artwork["file_type"] = FileType.SHOW_COVER.value
-        # We tag the square_art assets sequentially in their "season" field so that
-        # the UploadProcessor can process the first one and decide what to do with the rest
-        if artwork["season"] == "SquareArt":
-            artwork["season"] = f"SquareArt_{tv_sq_art}"
-            tv_sq_art += 1
-        
-        final_file_list.append(artwork)
+    for temp_key in temp_dict:
+        if len(temp_key) == 1: # Collections are always identified by parse_title, so they don't need to be processed further
+            item_key = (temp_key[0], zip_author, zip_source)
+            items, added, filtered = _filter_and_refine_artwork_list(
+                instance,
+                item_key,
+                temp_dict[temp_key],
+                filters,
+                callbacks,
+                zip_filename,
+                zip_author,
+                MediaType.COLLECTION.value
+            )
+            final_artwork[MediaType.COLLECTION.value].setdefault(item_key, []).extend(items)
+            added_files += added
+            filtered_files += filtered
 
-    total_files = len(os.listdir(extract_dir))
+        else: # For each movie or TV show item we try to get the media type (if unknown) and TMDb ID
+            item_title, item_year = temp_key
+            media_type_hint = MediaType.TV_SHOW.value if any(a["media"] == MediaType.TV_SHOW.value for a in temp_dict[temp_key]) else None
+            media_type, tmdb_id, title_plex, year_plex = globals.plex.movie_or_show(item_title, item_year, kind=media_type_hint)
 
-    sorted_data = sorted(final_file_list, key=sort_key_func)
+            if "Error" in media_type:
+                update_log(instance, f"❌ {item_title} • {zip_author} | Error searching Plex")
+                callbacks.advance_task(len(temp_dict[temp_key]))
+                callbacks.failed(len(temp_dict[temp_key]))
+                continue
 
-    final_artwork = {
-        "movies": {},
-        "tv_shows": {},
-        "collections": {},
-        "unavailable": {}
-    }
-    for artwork in sorted_data:
-        title = artwork.pop("title") or "unknown"
-        year = int(artwork.pop("year", None) or 0)
-        source = artwork.pop("source") or "unknown"
-        tmdb_id = int(artwork.pop("tmdb_id", None) or 0)
-        author = artwork.pop("author") or "unknown"
-        media_type = artwork.get("media") or "unknown"
+            new_item_title = title_plex if title_plex and title_plex != item_title else item_title
+            new_item_year = year_plex if year_plex and year_plex != item_year else item_year
+            item_key = (_strip_year(new_item_title), new_item_year, tmdb_id, zip_author, zip_source)
 
-        if media_type != "Collection":
-            item_key = (title, year, tmdb_id, author, source)
-            if media_type == "Movie":
-                final_artwork["movies"].setdefault(item_key, []).append(artwork)
-            elif media_type == "TV Show":
-                final_artwork["tv_shows"].setdefault(item_key, []).append(artwork)
-            elif media_type == "unavailable":
-                final_artwork["unavailable"].setdefault(item_key, []).append(artwork)
-        else:
-            item_key = (title, author, source)
-            final_artwork["collections"].setdefault(item_key, []).append(artwork)
+            items, added, filtered = _filter_and_refine_artwork_list(
+                instance,
+                item_key,
+                temp_dict[temp_key],
+                filters,
+                callbacks,
+                zip_filename,
+                zip_author,
+                media_type,
+            )
+            final_artwork[media_type].setdefault(item_key, []).extend(items)
+            added_files += added
+            filtered_files += filtered
+    
+    total_files = added_files + filtered_files + callbacks.failed_counter[0]
 
-
-    # debug_me(f"❌ Encountered {errored_files} error{_plural(errored_files)} parsing filenames")
     if callbacks.failed_counter[0] > 0:
         debug_me(f"❌ Encountered {callbacks.failed_counter[0]} error{_plural(callbacks.failed_counter[0])} parsing filenames")
     if filtered_files > 0:
         debug_me(f"⏩ Skipped {filtered_files} asset{_plural(filtered_files)} out of {total_files} based on filters).")
-    debug_me(f"✅ Included {len(sorted_data)} asset{_plural(len(sorted_data))}:")
-    # debug_me(sorted_data)
-    print("~"*200)
+    debug_me(f"✅ Included {added_files} asset{_plural(added_files)}:")
+    debug_me("~"*200)
     debug_me(final_artwork)
-    print("~"*200)
+    debug_me("~"*200)
 
     return final_artwork, filtered_files, zip_title, zip_author, zip_source
 
+def _strip_year(title: str) -> str:
+    return re.sub(r"\s*\(\d{4}\)", "", title).strip()
 
+def _filter_and_refine_artwork_list(
+        instance: Instance,
+        key: tuple,
+        artwork_list: list[dict],
+        filters: list[str],
+        callbacks: ProcessingCallbacks,
+        filename: str = None,
+        author: str = None,
+        media_type: str = None,
+    ) -> tuple[list[dict], int, int]:
+    
+    filtered_list = []
+    title = key[0]
+    year = key[1] if len(key) == 5 else None
+    filtered = 0
+    added = 0
+
+    for artwork in artwork_list:
+        file_type = artwork["file_type"]
+        if media_type == MediaType.TV_SHOW.value:
+            if artwork["season"] is None:
+                artwork["season"] = SEASON_LABEL_MAP.get(file_type)
+                if file_type == FileType.POSTER.value:
+                    artwork["file_type"] = FileType.SHOW_COVER.value
+            from processors.upload_processor import is_numeric
+            if is_numeric(artwork["season"]) and artwork["episode"] is None:
+                artwork["episode"] = EPISODE_LABEL_MAP.get(file_type)
+        elif media_type == MediaType.MOVIE.value and file_type == FileType.POSTER.value:
+            artwork["file_type"] = FileType.MOVIE_POSTER.value
+        elif media_type == MediaType.COLLECTION.value and file_type == FileType.POSTER.value:
+            artwork["file_type"] = FileType.COLLECTION_POSTER.value
+        file_type = artwork["file_type"]
+        
+        if file_type not in DEFAULT_MEDIUX_FILTERS + [FileType.POSTER.value]:
+            update_log(instance, f"⚠️ {filename} • {author} | Skipping unsupported asset type '{file_type}'")
+            callbacks.advance_task()
+            callbacks.failed()
+            continue
+        if not filters or file_type in filters:
+            debug_me(
+                f"✅ Including {file_type.replace('_', ' ')} "
+                f"for '{title}"
+                + (f" ({year})'" if year is not None else "")
+                + (f", Season {artwork['season']}" if isinstance(artwork['season'], int) else "")
+                + (f", Episode {artwork['episode']}" if isinstance(artwork['episode'], int) else "")
+                + f". Type is {file_type}."
+            )
+            filtered_list.append(artwork)
+            added += 1
+        else:
+            debug_me(
+                f"⏩ Skipping {file_type.replace('_', ' ')} "
+                f"for '{title}"
+                + (f" ({year})'" if year is not None else "")
+                + (f", Season {artwork['season']}" if isinstance(artwork['season'], int) else "")
+                + (f", Episode {artwork['episode']}" if isinstance(artwork['episode'], int) else "")
+                + f" based on filters. Type is {file_type} and filters are {filters}."
+            )
+            filtered += 1
+        callbacks.advance_task()
+    return filtered_list, added, filtered
+    
 def start_web_server(web_app, web_host: str, web_port: int, debug: bool = False):
     """
     Start the Flask web server.

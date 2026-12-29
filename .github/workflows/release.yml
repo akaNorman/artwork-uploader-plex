@@ -69,7 +69,7 @@ jobs:
         id: docker_meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/mscodemonkey/artwork-uploader
+          images: ghcr.io/nakedroboticcore/artwork-curator
           tags: |
             type=raw,value=latest
             type=raw,value=${{ steps.get_version.outputs.VERSION }}
@@ -90,14 +90,28 @@ jobs:
       - name: Create source distribution
         run: |
           mkdir -p dist
-          git archive --format=zip --prefix=artwork-uploader-plex-${{ steps.get_version.outputs.VERSION }}/ HEAD -o dist/artwork-uploader-plex-${{ steps.get_version.outputs.VERSION }}-source.zip
-          git archive --format=tar.gz --prefix=artwork-uploader-plex-${{ steps.get_version.outputs.VERSION }}/ HEAD -o dist/artwork-uploader-plex-${{ steps.get_version.outputs.VERSION }}-source.tar.gz
+          git archive --format=zip --prefix=artwork-curator-${{ steps.get_version.outputs.VERSION }}/ HEAD -o dist/artwork-curator-${{ steps.get_version.outputs.VERSION }}-source.zip
+          git archive --format=tar.gz --prefix=artwork-curator-${{ steps.get_version.outputs.VERSION }}/ HEAD -o dist/artwork-curator-${{ steps.get_version.outputs.VERSION }}-source.tar.gz
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${{ steps.get_version.outputs.TAG }}" \
-            --title "Release ${{ steps.get_version.outputs.TAG }}" \
-            --generate-notes \
-            dist/*.zip dist/*.tar.gz
+          TAG="${{ steps.get_version.outputs.TAG }}"
+          if [ -f RELEASE_NOTES.md ] && [ -s RELEASE_NOTES.md ]; then
+            PREV_TAG=$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || echo "")
+            cp RELEASE_NOTES.md /tmp/release_body.md
+            if [ -n "$PREV_TAG" ]; then
+              REPO_URL="https://github.com/${{ github.repository }}"
+              printf "\n\n**Full Changelog**: %s/compare/%s...%s\n" "$REPO_URL" "$PREV_TAG" "$TAG" >> /tmp/release_body.md
+            fi
+            gh release create "$TAG" \
+              --title "Release $TAG" \
+              --notes-file /tmp/release_body.md \
+              dist/*.zip dist/*.tar.gz
+          else
+            gh release create "$TAG" \
+              --title "Release $TAG" \
+              --generate-notes \
+              dist/*.zip dist/*.tar.gz
+          fi
